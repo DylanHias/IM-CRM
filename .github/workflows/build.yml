@@ -143,6 +143,8 @@ jobs:
           NEXT_PUBLIC_AZURE_TENANT_ID: ${{ secrets.NEXT_PUBLIC_AZURE_TENANT_ID }}
           NEXT_PUBLIC_D365_BASE_URL: ${{ secrets.NEXT_PUBLIC_D365_BASE_URL }}
           NEXT_PUBLIC_USE_MOCK_DATA: false
+          NEXT_PUBLIC_POWERBI_WORKSPACE_ID: ${{ secrets.NEXT_PUBLIC_POWERBI_WORKSPACE_ID }}
+          NEXT_PUBLIC_POWERBI_DATASET_ID: ${{ secrets.NEXT_PUBLIC_POWERBI_DATASET_ID }}
         with:
           tagName: v${{ steps.version.outputs.version }}
           releaseName: Ingram CRM v${{ steps.version.outputs.version }}
