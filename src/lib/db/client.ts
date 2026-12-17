@@ -369,6 +369,14 @@ async function ensureTablesExist(db: Database): Promise<void> {
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_cloud_belux_users_name ON cloud_belux_users(name COLLATE NOCASE)`);
 
   await db.execute(`
+    CREATE TABLE IF NOT EXISTS colleague_photos (
+      user_id    TEXT PRIMARY KEY,
+      photo      TEXT,
+      fetched_at TEXT NOT NULL
+    )
+  `);
+
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS belgium_team_users (
       id         TEXT PRIMARY KEY,
       name       TEXT NOT NULL,
@@ -1479,6 +1487,24 @@ async function runMigrations(db: Database, currentVersion: number): Promise<void
       );
     } catch (err) {
       console.error('[db] migration v54 failed:', err);
+    }
+  }
+
+  if (currentVersion < 55) {
+    // Photos live apart from cloud_belux_users, which is wiped and refilled on every refresh.
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS colleague_photos (
+          user_id    TEXT PRIMARY KEY,
+          photo      TEXT,
+          fetched_at TEXT NOT NULL
+        )
+      `);
+      await db.execute(
+        `UPDATE app_settings SET value = '55', updated_at = datetime('now') WHERE key = 'schema_version'`
+      );
+    } catch (err) {
+      console.error('[db] migration v55 failed:', err);
     }
   }
 }

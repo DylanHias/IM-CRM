@@ -1,0 +1,67 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { queryAllCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
+import { queryColleaguePhotos } from '@/lib/db/queries/colleaguePhotos';
+import { formatDisplayName } from '@/lib/utils/nameUtils';
+import type { MentionColleague } from '@/lib/mentions/mentionText';
+
+let cache: Promise<MentionColleague[]> | null = null;
+const listeners = new Set<() => void>();
+
+async function loadColleagues(): Promise<MentionColleague[]> {
+  const [users, photos] = await Promise.all([queryAllCloudBeluxUsers(), queryColleaguePhotos()]);
+  return users
+    .map((u) => ({
+      id: u.id,
+      name: formatDisplayName(u.name),
+      email: u.email,
+      photo: photos.get(u.id)?.photo ?? null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function getColleagues(): Promise<MentionColleague[]> {
+  if (!cache) {
+    const pending = loadColleagues();
+    cache = pending;
+    // a failed load must not stay cached
+    pending.catch(() => {
+      if (cache === pending) cache = null;
+    });
+  }
+  return cache;
+}
+
+/** Call after the user list or photos change; mounted hooks reload. */
+export function invalidateColleagues(): void {
+  cache = null;
+  listeners.forEach((l) => l());
+}
+
+export function useColleagues(): { colleagues: MentionColleague[]; loading: boolean } {
+  const [colleagues, setColleagues] = useState<MentionColleague[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const list = await getColleagues();
+        if (active) setColleagues(list);
+      } catch (err) {
+        console.error('[mention] failed to load colleagues:', err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    load();
+    listeners.add(load);
+    return () => {
+      active = false;
+      listeners.delete(load);
+    };
+  }, []);
+
+  return { colleagues, loading };
+}
