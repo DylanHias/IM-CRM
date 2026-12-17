@@ -67,6 +67,29 @@ export async function fetchProfilePhoto(): Promise<string | null> {
   }
 }
 
+/** Data URL on 200, `null` when the user has no photo (404), `'error'` when it could not be determined. */
+export async function fetchUserPhoto(email: string): Promise<string | null | 'error'> {
+  const token = await getAccessToken(['User.Read']);
+  if (!token) {
+    console.error('[auth] No access token to fetch colleague photo');
+    return 'error';
+  }
+  try {
+    const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(email)}/photo/$value`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      console.error('[auth] Colleague photo request failed:', res.status);
+      return 'error';
+    }
+    return await blobToDataUri(await res.blob());
+  } catch (err) {
+    console.error('[auth] Failed to fetch colleague photo:', err);
+    return 'error';
+  }
+}
+
 function blobToDataUri(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

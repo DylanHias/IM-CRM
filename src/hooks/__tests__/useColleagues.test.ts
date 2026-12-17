@@ -58,4 +58,16 @@ describe('useColleagues', () => {
     const second = renderHook(() => useColleagues());
     await waitFor(() => expect(second.result.current.colleagues).toHaveLength(1));
   });
+
+  it('ignores a stale load that lands after invalidate', async () => {
+    queryPhotos.mockResolvedValue(new Map());
+    let releaseStale: (v: unknown) => void = () => {};
+    queryUsers.mockReturnValueOnce(new Promise((r) => { releaseStale = r; }));
+    const { result } = renderHook(() => useColleagues());
+    queryUsers.mockResolvedValueOnce([user('u2', 'Zed, Anna')]);
+    act(() => invalidateColleagues());
+    await waitFor(() => expect(result.current.colleagues).toHaveLength(1));
+    await act(async () => { releaseStale([user('u1', 'Old, Stale'), user('u3', 'Old, Two')]); });
+    expect(result.current.colleagues.map((c) => c.id)).toEqual(['u2']);
+  });
 });

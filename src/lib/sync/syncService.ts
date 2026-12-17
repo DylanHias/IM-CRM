@@ -1,6 +1,9 @@
 import { getD365Adapter } from './d365Adapter';
 import { fetchD365TeamUserIds, fetchCloudBeluxSalesUsers, fetchCloudBeluxSalesUserIds, fetchBelgiumTeamUsers } from './d365UserAdapter';
-import { replaceCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
+import { queryAllCloudBeluxUsers, replaceCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
+import { queryColleaguePhotos, upsertColleaguePhoto } from '@/lib/db/queries/colleaguePhotos';
+import { fetchUserPhoto } from '@/lib/auth/graphApi';
+import { invalidateColleagues } from '@/hooks/useColleagues';
 import { replaceBelgiumTeamUsers } from '@/lib/db/queries/belgiumTeamUsers';
 import { fetchArrByBcn } from '@/lib/integrations/powerbi/arrAdapter';
 import { PowerBiAccessError } from '@/lib/integrations/powerbi/client';
@@ -119,6 +122,8 @@ export async function runFullSync(token: string, scope: SyncScope = {}): Promise
 
     if (d365) {
       await Promise.all([syncOptionSets(token), syncLookupTables(token), syncCloudBeluxUsers(token), syncBelgiumTeamUsers(token)]);
+      await syncColleaguePhotos();
+      invalidateColleagues();
 
       // Resolve the caller's D365 system user ID once and persist it so analytics
       // queries can match D365-synced activities (which store the D365 GUID as created_by_id).
@@ -601,6 +606,30 @@ async function syncCloudBeluxUsers(token: string): Promise<void> {
     console.log(`[sync] Cloud Belux Sales team: ${users.length} users synced`);
   } catch (err) {
     console.error('[sync] Cloud Belux Sales team sync error:', err instanceof Error ? err.message : err);
+  }
+}
+
+const COLLEAGUE_PHOTO_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Sequential on purpose (Graph throttling); never throws, a failed fetch is retried next sync. */
+export async function syncColleaguePhotos(): Promise<void> {
+  try {
+    const [users, photos] = await Promise.all([queryAllCloudBeluxUsers(), queryColleaguePhotos()]);
+    const cutoff = Date.now() - COLLEAGUE_PHOTO_MAX_AGE_MS;
+    for (const user of users) {
+      if (!user.email) continue;
+      const existing = photos.get(user.id);
+      if (existing && new Date(existing.fetchedAt).getTime() > cutoff) continue;
+      const photo = await fetchUserPhoto(user.email);
+      if (photo === 'error') continue;
+      try {
+        await upsertColleaguePhoto(user.id, photo, new Date().toISOString());
+      } catch (err) {
+        console.error(`[sync] Failed to store colleague photo for ${user.id}:`, err);
+      }
+    }
+  } catch (err) {
+    console.error('[sync] Colleague photo sync error:', err instanceof Error ? err.message : err);
   }
 }
 

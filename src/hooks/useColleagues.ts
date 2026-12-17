@@ -45,14 +45,16 @@ export function useColleagues(): { colleagues: MentionColleague[]; loading: bool
 
   useEffect(() => {
     let active = true;
+    let latest = 0; // only the newest load may set state, a stale one can land last
     const load = async () => {
+      const mine = ++latest;
       try {
         const list = await getColleagues();
-        if (active) setColleagues(list);
+        if (active && mine === latest) setColleagues(list);
       } catch (err) {
         console.error('[mention] failed to load colleagues:', err);
       } finally {
-        if (active) setLoading(false);
+        if (active && mine === latest) setLoading(false);
       }
     };
     load();
