@@ -76,4 +76,11 @@ describe('rich html round trip', () => {
     expect(editor).toContain('data-type="mention"')
     expect(editorHtmlToRichHtml(editor)).toBe(html)
   })
+
+  it('leaves html without mentions byte-identical', () => {
+    const html = '<p>a<br/>b&nbsp;c jan@acme.be <i>x</p>'
+    expect(richHtmlToEditorHtml(html, [tom])).toBe(html)
+    expect(editorHtmlToRichHtml(html)).toBe(html)
+    expect(editorHtmlToRichHtml(richHtmlToEditorHtml(html, [tom]))).toBe(html)
+  })
 })

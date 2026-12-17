@@ -70,9 +70,11 @@ export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[
   const textNodes: Text[] = []
   for (let n = walker.nextNode(); n; n = walker.nextNode()) textNodes.push(n as Text)
 
+  let changed = false
   for (const node of textNodes) {
     const segments = splitMentions(node.data, colleagues)
     if (segments.length === 1 && segments[0].kind === 'text') continue
+    changed = true
     const frag = doc.createDocumentFragment()
     for (const s of segments) {
       if (s.kind === 'text') {
@@ -87,10 +89,12 @@ export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[
     }
     node.replaceWith(frag)
   }
-  return doc.body.innerHTML
+  // untouched html must stay byte-identical (no DOM re-serialization)
+  return changed ? doc.body.innerHTML : html
 }
 
 export function editorHtmlToRichHtml(html: string): string {
+  if (!html.includes('data-type="mention"')) return html
   const doc = new DOMParser().parseFromString(html, 'text/html')
   doc.querySelectorAll('span[data-type="mention"]').forEach((span) => {
     span.replaceWith(doc.createTextNode(`@${span.getAttribute('data-label') ?? ''}`))
