@@ -1,0 +1,99 @@
+export interface MentionColleague {
+  id: string
+  name: string
+  email: string | null
+  photo: string | null
+}
+
+export type MentionSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'mention'; colleague: MentionColleague }
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+
+const buildMentionRegex = (names: string[]) =>
+  new RegExp(
+    `(?<=^|[\\s(\\[{"'])@(${names.map(escapeRegex).join('|')})(?![\\p{L}\\p{N}_-])`,
+    'gu',
+  )
+
+export function splitMentions(text: string, colleagues: MentionColleague[]): MentionSegment[] {
+  if (colleagues.length === 0) return [{ kind: 'text', text }]
+
+  const byName = new Map<string, MentionColleague>()
+  for (const c of colleagues) if (!byName.has(c.name)) byName.set(c.name, c)
+
+  // longest first so "Tom Stevens-Jones" beats "Tom Stevens"
+  const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length)
+  const regex = buildMentionRegex(names)
+
+  const segments: MentionSegment[] = []
+  let last = 0
+  for (let m = regex.exec(text); m; m = regex.exec(text)) {
+    const colleague = byName.get(m[1])
+    if (!colleague) continue
+    if (m.index > last) segments.push({ kind: 'text', text: text.slice(last, m.index) })
+    segments.push({ kind: 'mention', colleague })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) segments.push({ kind: 'text', text: text.slice(last) })
+  return segments.length > 0 ? segments : [{ kind: 'text', text }]
+}
+
+export function mentionsName(text: string, fullName: string): boolean {
+  return buildMentionRegex([fullName]).test(text)
+}
+
+const mentionSpanHtml = (c: MentionColleague) =>
+  `<span data-type="mention" data-id="${escapeHtml(c.id)}" data-label="${escapeHtml(c.name)}"></span>`
+
+export function plainTextToEditorHtml(text: string, colleagues: MentionColleague[]): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const inner = splitMentions(line, colleagues)
+        .map((s) => (s.kind === 'text' ? escapeHtml(s.text) : mentionSpanHtml(s.colleague)))
+        .join('')
+      return `<p>${inner}</p>`
+    })
+    .join('')
+}
+
+export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[]): string {
+  if (colleagues.length === 0) return html
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  const textNodes: Text[] = []
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) textNodes.push(n as Text)
+
+  for (const node of textNodes) {
+    const segments = splitMentions(node.data, colleagues)
+    if (segments.length === 1 && segments[0].kind === 'text') continue
+    const frag = doc.createDocumentFragment()
+    for (const s of segments) {
+      if (s.kind === 'text') {
+        frag.append(doc.createTextNode(s.text))
+      } else {
+        const span = doc.createElement('span')
+        span.setAttribute('data-type', 'mention')
+        span.setAttribute('data-id', s.colleague.id)
+        span.setAttribute('data-label', s.colleague.name)
+        frag.append(span)
+      }
+    }
+    node.replaceWith(frag)
+  }
+  return doc.body.innerHTML
+}
+
+export function editorHtmlToRichHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('span[data-type="mention"]').forEach((span) => {
+    span.replaceWith(doc.createTextNode(`@${span.getAttribute('data-label') ?? ''}`))
+  })
+  return doc.body.innerHTML
+}
