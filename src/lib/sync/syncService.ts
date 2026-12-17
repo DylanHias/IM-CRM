@@ -122,7 +122,6 @@ export async function runFullSync(token: string, scope: SyncScope = {}): Promise
 
     if (d365) {
       await Promise.all([syncOptionSets(token), syncLookupTables(token), syncCloudBeluxUsers(token), syncBelgiumTeamUsers(token)]);
-      await syncColleaguePhotos();
       invalidateColleagues();
 
       // Resolve the caller's D365 system user ID once and persist it so analytics
@@ -161,6 +160,9 @@ export async function runFullSync(token: string, scope: SyncScope = {}): Promise
       const now = new Date().toISOString();
       await setAppSetting('last_pending_push', now);
     }
+
+    // Not awaited: a first run over many colleagues must not delay the sync (never throws, guards against overlap).
+    if (d365) void syncColleaguePhotos();
 
     const records = await queryRecentSyncRecords(20);
     store.setRecentRecords(records);
@@ -610,26 +612,47 @@ async function syncCloudBeluxUsers(token: string): Promise<void> {
 }
 
 const COLLEAGUE_PHOTO_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const COLLEAGUE_PHOTO_MAX_CONSECUTIVE_ERRORS = 3;
+let colleaguePhotosInFlight = false;
 
-/** Sequential on purpose (Graph throttling); never throws, a failed fetch is retried next sync. */
+/**
+ * Sequential on purpose (Graph throttling); never throws, a failed fetch is retried next sync.
+ * Stops after consecutive errors (e.g. token denied for everyone). Single-row upserts on the shared
+ * connection are safe alongside the rest of sync (no transactions are used anywhere).
+ */
 export async function syncColleaguePhotos(): Promise<void> {
+  if (colleaguePhotosInFlight) return;
+  colleaguePhotosInFlight = true;
+  let stored = 0;
   try {
     const [users, photos] = await Promise.all([queryAllCloudBeluxUsers(), queryColleaguePhotos()]);
     const cutoff = Date.now() - COLLEAGUE_PHOTO_MAX_AGE_MS;
+    let consecutiveErrors = 0;
     for (const user of users) {
       if (!user.email) continue;
       const existing = photos.get(user.id);
       if (existing && new Date(existing.fetchedAt).getTime() > cutoff) continue;
       const photo = await fetchUserPhoto(user.email);
-      if (photo === 'error') continue;
+      if (photo === 'error') {
+        if (++consecutiveErrors >= COLLEAGUE_PHOTO_MAX_CONSECUTIVE_ERRORS) {
+          console.error(`[sync] Colleague photo sync stopped early after ${consecutiveErrors} consecutive errors`);
+          break;
+        }
+        continue;
+      }
+      consecutiveErrors = 0;
       try {
         await upsertColleaguePhoto(user.id, photo, new Date().toISOString());
+        stored++;
       } catch (err) {
         console.error(`[sync] Failed to store colleague photo for ${user.id}:`, err);
       }
     }
   } catch (err) {
     console.error('[sync] Colleague photo sync error:', err instanceof Error ? err.message : err);
+  } finally {
+    colleaguePhotosInFlight = false;
+    if (stored > 0) invalidateColleagues();
   }
 }
 

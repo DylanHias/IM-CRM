@@ -4,6 +4,7 @@ const queryUsers = vi.fn();
 const queryPhotos = vi.fn();
 const upsert = vi.fn();
 const fetchPhoto = vi.fn();
+const invalidate = vi.fn();
 
 vi.mock('@/lib/db/queries/cloudBeluxUsers', () => ({
   queryAllCloudBeluxUsers: () => queryUsers(),
@@ -13,11 +14,32 @@ vi.mock('@/lib/db/queries/colleaguePhotos', () => ({
   queryColleaguePhotos: () => queryPhotos(),
   upsertColleaguePhoto: (...a: unknown[]) => upsert(...a),
 }));
+vi.mock('@/hooks/useColleagues', () => ({ invalidateColleagues: () => invalidate() }));
+vi.mock('@/lib/utils/offlineUtils', () => ({ isTauriApp: () => true }));
+vi.mock('@/lib/sync/d365Adapter', () => ({
+  getD365Adapter: () => {
+    throw new Error('no adapter in test');
+  },
+}));
+vi.mock('@/lib/sync/d365UserAdapter', () => ({
+  fetchD365TeamUserIds: vi.fn(),
+  fetchCloudBeluxSalesUsers: vi.fn().mockResolvedValue([]),
+  fetchCloudBeluxSalesUserIds: vi.fn(),
+  fetchBelgiumTeamUsers: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('@/lib/db/queries/belgiumTeamUsers', () => ({ replaceBelgiumTeamUsers: vi.fn() }));
+vi.mock('@/lib/db/queries/sync', () => ({
+  insertSyncRecord: vi.fn().mockResolvedValue(1),
+  updateSyncRecord: vi.fn(),
+  getAppSetting: vi.fn().mockResolvedValue(null),
+  setAppSetting: vi.fn(),
+  queryRecentSyncRecords: vi.fn().mockResolvedValue([]),
+}));
 vi.mock('@/lib/auth/graphApi', () => ({
   fetchUserPhoto: (email: string) => fetchPhoto(email),
 }));
 
-import { syncColleaguePhotos } from '@/lib/sync/syncService';
+import { syncColleaguePhotos, runFullSync } from '@/lib/sync/syncService';
 
 const user = (id: string, email: string | null) => ({ id, name: id, email, jobTitle: null });
 const DAY = 24 * 60 * 60 * 1000;
@@ -27,6 +49,7 @@ describe('syncColleaguePhotos', () => {
   beforeEach(() => {
     queryUsers.mockReset();
     queryPhotos.mockReset();
+    invalidate.mockReset();
     upsert.mockReset().mockResolvedValue(undefined);
     fetchPhoto.mockReset();
     queryPhotos.mockResolvedValue(new Map());
@@ -80,5 +103,68 @@ describe('syncColleaguePhotos', () => {
     queryUsers.mockRejectedValue(new Error('db'));
     await expect(syncColleaguePhotos()).resolves.toBeUndefined();
     expect(err).toHaveBeenCalledWith(expect.stringContaining('[sync]'), expect.anything());
+  });
+
+  describe('error budget', () => {
+    const many = () => queryUsers.mockResolvedValue(['1', '2', '3', '4', '5'].map((n) => user(`u${n}`, `u${n}@x.com`)));
+
+    it('stops after 3 consecutive errors and logs one [sync] line', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      many();
+      fetchPhoto.mockResolvedValue('error');
+      await syncColleaguePhotos();
+      expect(fetchPhoto).toHaveBeenCalledTimes(3);
+      expect(err).toHaveBeenCalledWith(expect.stringContaining('[sync] Colleague photo sync stopped early'));
+    });
+
+    it('does not stop when a success or 404 separates errors', async () => {
+      many();
+      fetchPhoto
+        .mockResolvedValueOnce('error')
+        .mockResolvedValueOnce('error')
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce('error')
+        .mockResolvedValueOnce('error');
+      await syncColleaguePhotos();
+      expect(fetchPhoto).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  describe('overlap and invalidation', () => {
+    it('does not start a second pass while one is running', async () => {
+      queryUsers.mockResolvedValue([user('u1', 'u1@x.com')]);
+      let release: (v: string) => void = () => {};
+      fetchPhoto.mockReturnValueOnce(new Promise<string>((r) => { release = r; }));
+      const first = syncColleaguePhotos();
+      await vi.waitFor(() => expect(fetchPhoto).toHaveBeenCalledTimes(1));
+      await syncColleaguePhotos();
+      expect(queryUsers).toHaveBeenCalledTimes(1);
+      release('p');
+      await first;
+      await syncColleaguePhotos();
+      expect(queryUsers).toHaveBeenCalledTimes(2);
+    });
+
+    it('invalidates after the pass only when a row was stored', async () => {
+      queryUsers.mockResolvedValue([user('u1', 'u1@x.com')]);
+      fetchPhoto.mockResolvedValueOnce('error');
+      await syncColleaguePhotos();
+      expect(invalidate).not.toHaveBeenCalled();
+      fetchPhoto.mockResolvedValueOnce('p');
+      await syncColleaguePhotos();
+      expect(invalidate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('runFullSync finishes while a photo fetch is still pending', async () => {
+    queryUsers.mockResolvedValue([user('u1', 'u1@x.com')]);
+    let release: (v: string) => void = () => {};
+    fetchPhoto.mockReturnValueOnce(new Promise<string>((r) => { release = r; }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await runFullSync('tok', { d365: true, powerBi: false, pushPending: false });
+    expect(fetchPhoto).toHaveBeenCalledTimes(1);
+    release('p');
+    await vi.waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
   });
 });
