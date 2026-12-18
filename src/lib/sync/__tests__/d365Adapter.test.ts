@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterAll, afterEach } from 'vitest';
+import { richHtmlToEditorHtml, splitMentions, type MentionColleague } from '@/lib/mentions/mentionText';
 
 describe('d365Adapter', () => {
   const originalEnv = { ...process.env };
@@ -50,5 +51,147 @@ describe('d365Adapter', () => {
     const followUp = createFollowUp();
     const remoteId = await adapter.pushFollowUp('mock-token', followUp);
     expect(remoteId).toMatch(/^D365-FU-/);
+  });
+});
+
+describe('mentions through Dynamics', () => {
+  const tom: MentionColleague = { id: 't1', name: 'Tom Stevens', email: null, photo: null };
+  const customerId = 'cust-1';
+  const originalEnv = { ...process.env };
+  const json = (body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status: 200, headers });
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env = { ...originalEnv, NEXT_PUBLIC_D365_BASE_URL: 'https://d365.example.com' };
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    process.env = originalEnv;
+  });
+
+  /** Pushes a record through the real adapter and returns the body that went to Dynamics. */
+  const push = async (run: (adapter: ID365AdapterLike) => Promise<unknown>) => {
+    let sent: Record<string, unknown> = {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST' || init?.method === 'PATCH') {
+          sent = JSON.parse(init.body as string);
+          return json({}, { 'OData-EntityId': 'https://d365.example.com/api/data/v9.2/x(abc)' });
+        }
+        return json({ value: [{ ReferencingEntityNavigationPropertyName: 'nav' }] });
+      }),
+    );
+    const { getD365Adapter } = await import('../d365Adapter');
+    await run(getD365Adapter());
+    return sent;
+  };
+
+  /** Feeds a record to the real pull mapping. */
+  const pull = async <T,>(run: (adapter: ID365AdapterLike) => Promise<T[]>, record: Record<string, unknown>) => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ value: [record] })));
+    const { getD365Adapter } = await import('../d365Adapter');
+    const [mapped] = await run(getD365Adapter());
+    return mapped;
+  };
+
+  type ID365AdapterLike = ReturnType<typeof import('../d365Adapter').getD365Adapter>;
+
+  const rich = '<p>hi @Tom Stevens and more</p>';
+  const plain = 'hi @Tom Stevens and more';
+  const variants: Array<[string, (v: string) => string]> = [
+    ['as pushed', (v) => v],
+    ['with &nbsp;', (v) => v.replace('Tom Stevens', 'Tom&nbsp;Stevens')],
+    ['with a non-breaking space', (v) => v.replace('Tom Stevens', 'Tom\u00a0Stevens')],
+    ['with a wrapped line', (v) => v.replace('Tom Stevens', 'Tom\r\nStevens')],
+  ];
+
+  const cases = [
+    {
+      name: 'call',
+      value: rich,
+      isRich: true,
+      field: 'description',
+      send: (a: ID365AdapterLike) =>
+        a.pushActivity('t', createActivityFor('call', rich), 'user-1'),
+      receive: async (a: ID365AdapterLike, value: string) =>
+        (await pull(
+          (ad) => ad.fetchPhoneCalls('t', new Set([customerId])),
+          { activityid: 'a1', subject: 's', description: value, _im360_account_value: customerId, statecode: 1, createdon: 'x', modifiedon: 'x' },
+        )).description,
+    },
+    {
+      name: 'meeting',
+      value: rich,
+      isRich: true,
+      field: 'description',
+      send: (a: ID365AdapterLike) => a.pushActivity('t', createActivityFor('meeting', rich), 'user-1'),
+      receive: async (_a: ID365AdapterLike, value: string) =>
+        (await pull(
+          (ad) => ad.fetchAppointments('t', new Set([customerId])),
+          { activityid: 'a1', subject: 's', description: value, _im360_account_value: customerId, statecode: 1, createdon: 'x', modifiedon: 'x' },
+        )).description,
+    },
+    {
+      name: 'note',
+      value: rich,
+      isRich: true,
+      field: 'notetext',
+      send: (a: ID365AdapterLike) => a.pushActivity('t', createActivityFor('note', rich)),
+      receive: async (_a: ID365AdapterLike, value: string) =>
+        (await pull(
+          (ad) => ad.fetchAnnotations('t', new Set([customerId])),
+          { annotationid: 'n1', subject: 's', notetext: value, _objectid_value: customerId, createdon: 'x', modifiedon: 'x' },
+        )).description,
+    },
+    {
+      name: 'opportunity customerNeed',
+      value: plain,
+      isRich: false,
+      field: 'customerneed',
+      send: async (a: ID365AdapterLike) => {
+        const { createOpportunity } = await import('@/__tests__/mocks/factories');
+        const optionValues = Object.fromEntries(
+          ['stage', 'sellType', 'opportunityType', 'recordType', 'source', 'singleOrCrossSell', 'awsPartnerType', 'awsServiceType', 'apnTagging', 'endUserType', 'supportType', 'migrationType', 'publicSectorSegment'].map((k) => [k, null]),
+        ) as unknown as Parameters<ID365AdapterLike['pushOpportunity']>[2];
+        return a.pushOpportunity(
+          't',
+          createOpportunity({ customerId, customerNeed: plain }),
+          optionValues,
+          { primaryVendorId: null, serviceNameId: null, countryId: null, currencyId: null },
+        );
+      },
+      receive: async (_a: ID365AdapterLike, value: string) =>
+        (await pull(
+          (ad) => ad.fetchOpportunities('t', new Set([customerId]), new Set(['owner-1'])),
+          { opportunityid: 'o1', name: 'n', statecode: 0, customerneed: value, _parentaccountid_value: customerId, createdon: 'x', modifiedon: 'x' },
+        )).customerNeed,
+    },
+  ];
+
+  function createActivityFor(type: 'call' | 'meeting' | 'note', description: string) {
+    return {
+      id: 'local-1', customerId, contactId: null, type, subject: 's', description,
+      occurredAt: '2026-01-01T10:00:00Z', startTime: null, activityStatus: 'open' as const, direction: null,
+      createdById: 'u', createdByName: 'U', syncStatus: 'pending' as const, remoteId: null, source: 'local' as const,
+      createdAt: 'x', updatedAt: 'x',
+    };
+  }
+
+  describe.each(cases)('$name', ({ value, isRich, field, send, receive }) => {
+    // an html entity only exists in html fields
+    it.each(variants.filter(([label]) => isRich || label !== 'with &nbsp;'))('is tagged again after a sync, %s', async (_label, vary) => {
+      const sent = await push(send);
+      expect(sent[field]).toBe(value);
+      const pulled = await receive(undefined as unknown as ID365AdapterLike, vary(sent[field] as string));
+      expect(pulled).toBeTruthy();
+      const text = isRich ? richHtmlToEditorHtml(pulled as string, [tom]) : (pulled as string);
+      const found = isRich
+        ? text.includes('data-type="mention"') && text.includes('data-id="t1"')
+        : splitMentions(text, [tom]).some((s) => s.kind === 'mention');
+      expect(found).toBe(true);
+    });
   });
 });

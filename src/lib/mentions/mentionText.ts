@@ -8,16 +8,25 @@ export interface MentionColleague {
 
 export type MentionSegment =
   | { kind: 'text'; text: string }
-  | { kind: 'mention'; colleague: MentionColleague }
+  /** `matched` is the text as found, including the `@`; it may differ from the name in spacing or accents. */
+  | { kind: 'mention'; colleague: MentionColleague; matched: string }
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
+/** Dynamics may hand names back with other whitespace or composed/decomposed accents. */
+const canonicalName = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ')
+
+const namePattern = (name: string) =>
+  Array.from(new Set([name.normalize('NFC'), name.normalize('NFD')]))
+    .map((form) => form.split(/\s+/).map(escapeRegex).join('\\s+'))
+    .join('|')
+
 const buildMentionRegex = (names: string[]) =>
   new RegExp(
-    `(?<=^|[\\s(\\[{"'])@(${names.map(escapeRegex).join('|')})(?![\\p{L}\\p{N}_-])`,
+    `(?<=^|[\\s(\\[{"'])@(${names.map(namePattern).join('|')})(?![\\p{L}\\p{N}\\p{M}_-])`,
     'gu',
   )
 
@@ -25,7 +34,7 @@ export function splitMentions(text: string, colleagues: MentionColleague[]): Men
   if (colleagues.length === 0) return [{ kind: 'text', text }]
 
   const byName = new Map<string, MentionColleague>()
-  for (const c of colleagues) if (!byName.has(c.name)) byName.set(c.name, c)
+  for (const c of colleagues) if (!byName.has(canonicalName(c.name))) byName.set(canonicalName(c.name), c)
 
   // longest first so "Tom Stevens-Jones" beats "Tom Stevens"
   const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length)
@@ -34,10 +43,10 @@ export function splitMentions(text: string, colleagues: MentionColleague[]): Men
   const segments: MentionSegment[] = []
   let last = 0
   for (let m = regex.exec(text); m; m = regex.exec(text)) {
-    const colleague = byName.get(m[1])
+    const colleague = byName.get(canonicalName(m[1]))
     if (!colleague) continue
     if (m.index > last) segments.push({ kind: 'text', text: text.slice(last, m.index) })
-    segments.push({ kind: 'mention', colleague })
+    segments.push({ kind: 'mention', colleague, matched: m[0] })
     last = m.index + m[0].length
   }
   if (last < text.length) segments.push({ kind: 'text', text: text.slice(last) })
@@ -61,15 +70,18 @@ const mentionSpanHtml = (c: MentionColleague) =>
   `<span data-type="mention" data-id="${escapeHtml(c.id)}" data-label="${escapeHtml(c.name)}"></span>`
 
 export function plainTextToEditorHtml(text: string, colleagues: MentionColleague[]): string {
-  return text
-    .split(/\r\n?|\n/)
-    .map((line) => {
-      const inner = splitMentions(line, colleagues)
-        .map((s) => (s.kind === 'text' ? escapeHtml(s.text) : mentionSpanHtml(s.colleague)))
-        .join('')
-      return `<p>${inner}</p>`
-    })
-    .join('')
+  // match on the whole text: a name wrapped over a line is still one mention
+  const lines = ['']
+  for (const s of splitMentions(text, colleagues)) {
+    if (s.kind === 'mention') {
+      lines[lines.length - 1] += mentionSpanHtml(s.colleague)
+      continue
+    }
+    const [first, ...rest] = s.text.split(/\r\n?|\n/)
+    lines[lines.length - 1] += escapeHtml(first)
+    for (const line of rest) lines.push(escapeHtml(line))
+  }
+  return lines.map((line) => `<p>${line}</p>`).join('')
 }
 
 export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[]): string {

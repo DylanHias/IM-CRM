@@ -92,7 +92,7 @@ export function pillifyNames(editor: Editor, colleagues: MentionColleague[]) {
         continue;
       }
       const { id, name } = segment.colleague;
-      const to = from + name.length + 1;
+      const to = from + segment.matched.length;
       tr.replaceWith(tr.mapping.map(from), tr.mapping.map(to), mention.create({ id, label: name }, null, node.marks));
       from = to;
     }

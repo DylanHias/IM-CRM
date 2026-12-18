@@ -214,6 +214,16 @@ describe('MentionEditor late colleagues', () => {
     expect(onChange).toHaveBeenLastCalledWith('hi @Tom Stevens and more');
   });
 
+  it('turns a name Dynamics changed into a pill and keeps the text after it', async () => {
+    const { onChange, arrive } = setup('hi @Tom\u00a0Stevens and more');
+    await arrive();
+    expect(pillCount()).toBe(1);
+    expect(textbox().textContent).toContain(' and more');
+    expect(onChange).not.toHaveBeenCalled();
+    await typeAtEnd('!');
+    expect(onChange).toHaveBeenLastCalledWith('hi @Tom Stevens and more!');
+  });
+
   it('leaves text alone once the user has edited', async () => {
     const { onChange, arrive } = setup('hi @Tom Stevens');
     await typeAtEnd('!');
@@ -242,6 +252,11 @@ describe('MentionEditor rich mode', () => {
     fireEvent.blur(textbox());
     await act(async () => {});
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('shows a name Dynamics changed as a pill', async () => {
+    render(<MentionEditor mode="rich" value={'<p>hi @Tom&nbsp;Stevens\r\nx</p>'} onChange={vi.fn()} />);
+    await waitFor(() => expect(pillCount()).toBe(1));
   });
 
   it('does not emit on focus when the text ends in a list', async () => {

@@ -16,13 +16,13 @@ describe('splitMentions', () => {
   it('splits text and mention', () => {
     expect(splitMentions('Went to A with @Tom Stevens', [tom])).toEqual([
       { kind: 'text', text: 'Went to A with ' },
-      { kind: 'mention', colleague: tom },
+      { kind: 'mention', colleague: tom, matched: '@Tom Stevens' },
     ])
   })
 
   it('longest match wins', () => {
     expect(splitMentions('@Tom Stevens-Jones', [tom, tomJones])).toEqual([
-      { kind: 'mention', colleague: tomJones },
+      { kind: 'mention', colleague: tomJones, matched: '@Tom Stevens-Jones' },
     ])
   })
 
@@ -43,7 +43,66 @@ describe('splitMentions', () => {
 
   it('handles regex characters in names', () => {
     const c: MentionColleague = { id: 'c', name: 'A (B) C+', email: null, photo: null }
-    expect(splitMentions('@A (B) C+', [c])).toEqual([{ kind: 'mention', colleague: c }])
+    expect(splitMentions('@A (B) C+', [c])).toEqual([{ kind: 'mention', colleague: c, matched: '@A (B) C+' }])
+  })
+})
+
+describe('names as Dynamics may hand them back', () => {
+  const zoe: MentionColleague = { id: 'z', name: 'Zoë Müller', email: null, photo: null }
+  const matched = (text: string, c: MentionColleague[]) =>
+    splitMentions(text, c).flatMap((s) => (s.kind === 'mention' ? [s.colleague.id] : []))
+
+  it.each([
+    ['a non-breaking space', '@Tom\u00a0Stevens'],
+    ['a line wrap', '@Tom\nStevens'],
+    ['a windows line wrap', '@Tom\r\n  Stevens'],
+    ['several spaces', '@Tom   Stevens'],
+  ])('finds a name with %s', (_n, text) => {
+    expect(matched(`hi ${text}!`, [tom])).toEqual(['t1'])
+    expect(mentionsName(`hi ${text}!`, 'Tom Stevens')).toBe(true)
+  })
+
+  it.each([
+    ['NFC', 'Zo\u00eb M\u00fcller'],
+    ['NFD', 'Zoe\u0308 Mu\u0308ller'],
+  ])('finds an accented name in %s form, whichever form is stored', (_n, text) => {
+    for (const name of [zoe.name.normalize('NFC'), zoe.name.normalize('NFD')]) {
+      const c = { ...zoe, name }
+      expect(matched(`@${text}`, [c])).toEqual(['z'])
+      expect(mentionsName(`@${text}`, name)).toBe(true)
+    }
+  })
+
+  it('carries the text it matched', () => {
+    const [, mention] = splitMentions('hi @Tom\u00a0 Stevens x', [tom])
+    expect(mention).toEqual({ kind: 'mention', colleague: tom, matched: '@Tom\u00a0 Stevens' })
+  })
+
+  it('keeps the boundary rules', () => {
+    expect(matched('jan@Tom\u00a0Stevens', [tom])).toEqual([])
+    expect(matched('@Tom\u00a0Stevensson', [tom])).toEqual([])
+    expect(matched('@Tom\u00a0Stevens-Jones', [tom, tomJones])).toEqual(['t2'])
+    expect(matched('@Zoe\u0308 Mu\u0308llerx', [zoe])).toEqual([])
+  })
+
+  it('loads variants into the editor as canonical pills', () => {
+    const pill = '<span data-type="mention" data-id="t1" data-label="Tom Stevens"></span>'
+    expect(richHtmlToEditorHtml('<p>hi @Tom&nbsp;Stevens and @Tom\r\nStevens</p>', [tom])).toBe(
+      `<p>hi ${pill} and ${pill}</p>`,
+    )
+    expect(plainTextToEditorHtml('hi @Tom\u00a0Stevens', [tom])).toBe(`<p>hi ${pill}</p>`)
+  })
+
+  it('finds a plain name wrapped over a line and leaves the other text alone', () => {
+    const pill = '<span data-type="mention" data-id="t1" data-label="Tom Stevens"></span>'
+    expect(plainTextToEditorHtml('a\r\nwith @Tom\r\nStevens\nb  c', [tom])).toBe(
+      `<p>a</p><p>with ${pill}</p><p>b  c</p>`,
+    )
+  })
+
+  it('leaves text without mentions byte-identical', () => {
+    const html = '<p>a&nbsp;b @Tom Stevenson jan@acme.be</p>'
+    expect(richHtmlToEditorHtml(html, [tom, zoe])).toBe(html)
   })
 })
 
