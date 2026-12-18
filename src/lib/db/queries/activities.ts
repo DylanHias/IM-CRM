@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db/client';
+import { deleteRowForUser } from '@/lib/db/queries/syncedBase';
 import type { Activity } from '@/types/entities';
 import type { ActivityRow } from '@/types/db';
 
@@ -100,7 +101,7 @@ export async function updateActivity(activity: Activity): Promise<void> {
 export async function deleteActivity(id: string): Promise<{ remoteId: string | null; type: string } | null> {
   const db = await getDb();
   const rows = await db.select<ActivityRow[]>(`SELECT * FROM activities WHERE id=$1`, [id]);
-  await db.execute(`DELETE FROM activities WHERE id=$1`, [id]);
+  await deleteRowForUser('activities', id);
   if (rows[0]) {
     return { remoteId: rows[0].remote_id, type: rows[0].type };
   }

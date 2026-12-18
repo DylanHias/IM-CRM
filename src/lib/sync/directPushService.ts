@@ -6,7 +6,9 @@ import { rowToActivity } from '@/lib/db/queries/activities';
 import { rowToFollowUp } from '@/lib/db/queries/followups';
 import { rowToOpportunity } from '@/lib/db/queries/opportunities';
 import { queryContactPushInfo, rowToContact } from '@/lib/db/queries/contacts';
-import { addAttempt, markRowSynced, possibleVersions, queryStoredRow, removeAttempt, type SyncedRow } from '@/lib/db/queries/syncedBase';
+import {
+  addAttempt, forgetUserDelete, markRowSynced, possibleVersions, queryStoredRow, removeAttempt, wasDeletedByUser, type SyncedRow,
+} from '@/lib/db/queries/syncedBase';
 import { NotAppliedError } from '@/lib/sync/onlyChanges';
 import type { SyncedTable } from '@/lib/db/client';
 import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
@@ -74,7 +76,7 @@ function oneAtATime<T>(key: string, push: () => Promise<T>): Promise<T> {
 /**
  * Sends a record as it is stored now, and marks it as synced. The caller's copy can predate a later edit, or an
  * earlier push that already created the record in D365. `versions` is what Dynamics may hold, empty when unknown.
- * Returns null when the user has deleted the record: every caller stores it first, so a missing row means just that.
+ * Returns null when the record is gone: every caller stores it first, so it was deleted or the database was cleared.
  */
 function pushStored<T extends { id: string }, Row extends SyncedRow>(
   table: SyncedTable,
@@ -84,6 +86,7 @@ function pushStored<T extends { id: string }, Row extends SyncedRow>(
   send: (record: T, versions: T[]) => Promise<string>,
 ): Promise<string | null> {
   return oneAtATime(`${table}:${record.id}`, async () => {
+    forgetUserDelete(table, record.id); // before reading the row, so that only a delete during this push counts
     const row = await queryStoredRow<Row>(table, record.id);
     if (!row) return null;
     await addAttempt(table, row);
@@ -96,11 +99,11 @@ function pushStored<T extends { id: string }, Row extends SyncedRow>(
         if (err instanceof NotAppliedError) await removeAttempt(table, row);
         throw err;
       }
-      console.warn(`[sync] Push failed for a record in ${table} that was deleted meanwhile:`, err);
+      console.warn(`[sync] Push failed for a record in ${table} that disappeared meanwhile:`, err);
     }
     if (await queryStoredRow(table, row.id)) return remoteId;
-    // Deleted while it was on its way: this push may have created it in Dynamics, also again after the delete.
-    if (remoteId) await insertPendingDelete(deleteType(toEntity(row)), remoteId);
+    // This push may have created it in Dynamics, also again after the user's delete.
+    if (remoteId && wasDeletedByUser(table, row.id)) await insertPendingDelete(deleteType(toEntity(row)), remoteId);
     return null;
   });
 }
@@ -150,7 +153,7 @@ export function pushStoredOpportunity(token: string, opportunity: Opportunity): 
   });
 }
 
-/** `deleted`: the user deleted the record before it was sent, so there is nothing to report. */
+/** `deleted`: the record is no longer in the local database, so there is nothing to report. */
 export type DirectPushResult = { remoteId: string } | { deleted: true } | { error: string } | null;
 
 export async function directPushActivity(

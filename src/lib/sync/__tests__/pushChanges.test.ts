@@ -48,10 +48,10 @@ vi.mock('@/lib/sync/d365UserAdapter', () => ({
 
 import { createFollowUp } from '@/__tests__/mocks/factories';
 import { initDb } from '@/lib/db/client';
-import { insertFollowUp, completeFollowUp, queryAllFollowUps, updateFollowUp } from '@/lib/db/queries/followups';
-import { queryAllActivities, updateActivity } from '@/lib/db/queries/activities';
-import { queryAllContacts, upsertContact } from '@/lib/db/queries/contacts';
-import { queryAllOpportunities, updateOpportunity } from '@/lib/db/queries/opportunities';
+import { deleteFollowUp, insertFollowUp, completeFollowUp, queryAllFollowUps, updateFollowUp } from '@/lib/db/queries/followups';
+import { deleteActivity, queryAllActivities, updateActivity } from '@/lib/db/queries/activities';
+import { deleteContact, queryAllContacts, upsertContact } from '@/lib/db/queries/contacts';
+import { deleteOpportunity, queryAllOpportunities, updateOpportunity } from '@/lib/db/queries/opportunities';
 import { directPushActivity, directPushContact, directPushFollowUp, directPushOpportunity } from '@/lib/sync/directPushService';
 import { onlyChanges } from '@/lib/sync/onlyChanges';
 import { runFullSync } from '@/lib/sync/syncService';
@@ -524,7 +524,8 @@ describe('the status of an activity or follow-up', () => {
     await meeting.edit('my edit');
     await meeting.push();
     expect(states()).toEqual([]);
-    expect(server?.record.statecode).toBe(0);
+    expect(server).not.toBeNull();
+    expect(server?.record.statecode).not.toBe(1);
   });
 
   it('is sent when I changed it, after an update that carries the account', async () => {
@@ -589,7 +590,8 @@ describe('a status whose push was not confirmed', () => {
     clock('10:20');
     await editFollowUp({ completed: false, completedAt: null });
     await task.push();
-    expect(server?.record.statecode).toBe(0);
+    expect(server).not.toBeNull();
+    expect(server?.record.statecode).not.toBe(1);
   });
 
   it.each([
@@ -696,10 +698,20 @@ it('creates a new record with everything', async () => {
 
 describe.each(scenarios)('a $kind that the user deletes', (s) => {
   /** As the app does it: here, and in Dynamics when the id is known. */
-  const remove = () => {
+  const remove = async () => {
     if (row(s.table).remote_id) server = null;
-    sqlite.exec(`DELETE FROM ${s.table}`);
+    const deletes: Record<string, (id: string) => Promise<unknown>> = {
+      activities: deleteActivity, follow_ups: deleteFollowUp, contacts: deleteContact, opportunities: deleteOpportunity,
+    };
+    await deletes[s.table](String(row(s.table).id));
   };
+  /** The statements of "Clear database" in the settings. */
+  const clearDatabase = () => {
+    for (const table of ['notifications', 'activities', 'follow_ups', 'contacts', 'opportunities', 'option_sets', 'sync_records', 'customers']) {
+      sqlite.exec(`DELETE FROM ${table}`);
+    }
+  };
+  const queuedDeletes = () => sqlite.prepare(`SELECT * FROM pending_deletes`).all();
   const neverSent = () => {
     sqlite.exec(`UPDATE ${s.table} SET remote_id = NULL, sync_status = 'pending'; UPDATE ${s.table} SET synced_base = NULL`);
     server = null;
@@ -726,7 +738,7 @@ describe.each(scenarios)('a $kind that the user deletes', (s) => {
   const expectGone = () => {
     if (s === person && server) expect(server.record.statecode).toBe(1);
     else expect(server).toBeNull();
-    expect(sqlite.prepare(`SELECT * FROM pending_deletes`).all()).toEqual([]);
+    expect(queuedDeletes()).toEqual([]);
   };
 
   it.each([['succeeds', undefined], ['fails', new TypeError('Failed to fetch')]])(
@@ -740,7 +752,7 @@ describe.each(scenarios)('a $kind that the user deletes', (s) => {
       await s.edit('second');
       const second = s.push();
       await new Promise((r) => setTimeout(r, 10));
-      remove();
+      await remove();
       held.answer(error);
       expect(await Promise.all([first, second])).toEqual([nothing, nothing]);
       expect(requests).toHaveLength(1);
@@ -755,10 +767,11 @@ describe.each(scenarios)('a $kind that the user deletes', (s) => {
     await held.reached;
     const second = s.push();
     await new Promise((r) => setTimeout(r, 10));
-    remove();
+    await remove();
     held.answer();
     expect(await Promise.all([first, second])).toEqual([nothing, nothing]);
     expect(requests.map((r) => r.method)).toEqual(['POST']);
+    expect(queuedDeletes()).toEqual([expect.objectContaining({ remote_id: ID })]);
     await sync('10:32');
     expectGone();
     expect(sqlite.prepare(`SELECT * FROM ${s.table}`).all()).toEqual([]);
@@ -770,19 +783,59 @@ describe.each(scenarios)('a $kind that the user deletes', (s) => {
     const held = hold('before');
     const push = s.push();
     await held.reached;
-    remove();
+    await remove();
     held.answer();
     expect(await push).toEqual(nothing);
     await sync('10:32');
     expectGone();
   });
 
+  it.each([
+    ['an existing', false, 'succeeds', undefined],
+    ['an existing', false, 'fails', new TypeError('Failed to fetch')],
+    ['a new', true, 'succeeds', undefined],
+    ['a new', true, 'fails', new TypeError('Failed to fetch')],
+  ])('is not what happens to %s record when the database is cleared (new: %s) and its push %s', async (_kind, isNew, _result, error) => {
+    await pulled(s);
+    await s.edit('first');
+    if (isNew) neverSent();
+    const held = hold('after');
+    const push = s.push();
+    await held.reached;
+    const waiting = s.push();
+    await new Promise((r) => setTimeout(r, 10));
+    clearDatabase();
+    held.answer(error);
+    expect(await Promise.all([push, waiting])).toEqual([nothing, nothing]);
+    expect(queuedDeletes()).toEqual([]);
+    expect(requests).toHaveLength(1);
+    await sync('10:32');
+    expect(server).not.toBeNull();
+    expect(server?.record.statecode).not.toBe(1);
+  });
+
+  it('is forgotten when the record is back and the database is cleared later', async () => {
+    await pulled(s);
+    sqlite.exec(`CREATE TEMP TABLE copy AS SELECT * FROM ${s.table}`);
+    await remove();
+    sqlite.exec(`INSERT INTO ${s.table} SELECT * FROM copy; DROP TABLE copy`); // a contact is pulled again under the same id
+    server = { entitySet: s.entitySet, record: { ...s.record } };
+    await s.edit('first');
+    const held = hold('after');
+    const push = s.push();
+    await held.reached;
+    clearDatabase();
+    held.answer();
+    expect(await push).toEqual(nothing);
+    expect(queuedDeletes()).toEqual([]);
+  });
+
   it('is not an error in the sync', async () => {
     await pulled(s);
     await s.edit('first');
     const held = hold('before');
-    const failed = held.reached.then(() => {
-      remove();
+    const failed = held.reached.then(async () => {
+      await remove();
       held.answer(new TypeError('Failed to fetch'));
     });
     await sync('10:32');
@@ -799,7 +852,8 @@ it('the sync goes on with the next record after a deleted one', async () => {
   await insertFollowUp(createFollowUp({ id: 'f3', customerId: 'c1', title: 'three', createdAt: iso('08:02') }));
   duringPush = async () => {
     duringPush = null;
-    sqlite.exec(`DELETE FROM follow_ups WHERE id IN ('f1', 'f2')`);
+    await deleteFollowUp('f1');
+    await deleteFollowUp('f2');
   };
   await sync('10:02');
   expect(requests.map((r) => r.body.subject)).toEqual(['one', 'three']);

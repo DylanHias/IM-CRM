@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db/client';
+import { deleteRowForUser } from '@/lib/db/queries/syncedBase';
 import type { FollowUp } from '@/types/entities';
 import type { FollowUpRow } from '@/types/db';
 
@@ -185,7 +186,7 @@ export async function updateFollowUp(followUp: FollowUp): Promise<void> {
 export async function deleteFollowUp(id: string): Promise<{ remoteId: string | null } | null> {
   const db = await getDb();
   const rows = await db.select<FollowUpRow[]>(`SELECT * FROM follow_ups WHERE id=$1`, [id]);
-  await db.execute(`DELETE FROM follow_ups WHERE id=$1`, [id]);
+  await deleteRowForUser('follow_ups', id);
   if (rows[0]) {
     return { remoteId: rows[0].remote_id };
   }

@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db/client';
+import { deleteRowForUser } from '@/lib/db/queries/syncedBase';
 import type { Contact } from '@/types/entities';
 import type { ContactRow } from '@/types/db';
 
@@ -268,8 +269,7 @@ export async function bulkUpsertContacts(
 }
 
 export async function deleteContact(id: string): Promise<void> {
-  const db = await getDb();
-  await db.execute(`DELETE FROM contacts WHERE id=$1`, [id]);
+  await deleteRowForUser('contacts', id);
 }
 
 export async function updateContactNotes(contactId: string, notes: string): Promise<void> {

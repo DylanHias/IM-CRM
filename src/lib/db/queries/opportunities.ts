@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db/client';
+import { deleteRowForUser } from '@/lib/db/queries/syncedBase';
 import type { Opportunity } from '@/types/entities';
 import type { OpportunityRow } from '@/types/db';
 import { daysSinceSql, lastContactSql, paramBinder } from '@/lib/reports/sql';
@@ -213,7 +214,7 @@ export async function queryUniqueVendors(): Promise<string[]> {
 export async function deleteOpportunity(id: string): Promise<{ remoteId: string | null } | null> {
   const db = await getDb();
   const rows = await db.select<OpportunityRow[]>(`SELECT * FROM opportunities WHERE id=$1`, [id]);
-  await db.execute(`DELETE FROM opportunities WHERE id=$1`, [id]);
+  await deleteRowForUser('opportunities', id);
   if (rows[0]) return { remoteId: rows[0].remote_id };
   return null;
 }

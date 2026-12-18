@@ -20,6 +20,23 @@ export async function queryStoredRow<Row extends SyncedRow>(table: SyncedTable, 
   return rows[0] ?? null;
 }
 
+const deletedByUser = new Set<string>();
+
+/**
+ * Deletes one record because the user asked for it. Only this counts as a reason to delete it in Dynamics too: rows
+ * also disappear when the local database is cleared.
+ */
+export async function deleteRowForUser(table: SyncedTable, id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(`DELETE FROM ${table} WHERE id=$1`, [id]);
+  deletedByUser.add(`${table}:${id}`);
+}
+
+export const wasDeletedByUser = (table: SyncedTable, id: string): boolean => deletedByUser.has(`${table}:${id}`);
+
+/** For a record that may be back: a contact that is pulled again keeps its id. */
+export const forgetUserDelete = (table: SyncedTable, id: string): boolean => deletedByUser.delete(`${table}:${id}`);
+
 type StoredBase<Row> = Row & { attempts?: Row[] };
 
 function parseBase<Row extends SyncedRow>(row: Row): { base: Row; attempts: Row[] } | null {
