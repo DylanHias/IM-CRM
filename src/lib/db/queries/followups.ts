@@ -3,7 +3,7 @@ import type { FollowUp } from '@/types/entities';
 import type { FollowUpRow } from '@/types/db';
 
 
-function rowToFollowUp(row: FollowUpRow): FollowUp {
+export function rowToFollowUp(row: FollowUpRow): FollowUp {
   return {
     id: row.id,
     customerId: row.customer_id,
@@ -54,12 +54,6 @@ export async function queryFollowUpsByCustomer(customerId: string): Promise<Foll
     [customerId]
   );
   return rows.map(rowToFollowUp);
-}
-
-export async function queryFollowUpRemoteId(id: string): Promise<string | null> {
-  const db = await getDb();
-  const rows = await db.select<{ remote_id: string | null }[]>(`SELECT remote_id FROM follow_ups WHERE id=$1`, [id]);
-  return rows[0]?.remote_id ?? null;
 }
 
 /** Includes follow-ups whose last push failed, so they are retried instead of staying local forever. */
@@ -216,19 +210,11 @@ export async function uncompleteFollowUp(id: string): Promise<void> {
   );
 }
 
-export async function markFollowUpSynced(id: string, remoteId: string): Promise<void> {
-  const db = await getDb();
-  await db.execute(
-    `UPDATE follow_ups SET sync_status = 'synced', remote_id = $1, updated_at = $2 WHERE id = $3`,
-    [remoteId, new Date().toISOString(), id]
-  );
-}
-
 export async function markFollowUpSyncError(id: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE follow_ups SET sync_status = 'error', updated_at = $1 WHERE id = $2`,
-    [new Date().toISOString(), id]
+    `UPDATE follow_ups SET sync_status = 'error' WHERE id = $1`,
+    [id]
   );
 }
 
@@ -258,7 +244,7 @@ export async function upsertPulledFollowUp(followUp: FollowUp): Promise<boolean>
     await db.execute(
       `UPDATE follow_ups SET customer_id=$1, title=$2, description=$3, due_date=$4,
        completed=$5, completed_at=$6, created_by_id=$7, created_by_name=$8,
-       sync_status='synced', source='d365', updated_at=$9
+       sync_status='synced', source='d365', updated_at=$9, synced_base=NULL
        WHERE remote_id=$10`,
       [
         followUp.customerId, followUp.title, followUp.description, followUp.dueDate,
@@ -379,7 +365,8 @@ export async function bulkUpsertFollowUps(
           customer_id=excluded.customer_id, title=excluded.title, description=excluded.description,
           due_date=excluded.due_date, completed=excluded.completed, completed_at=excluded.completed_at,
           created_by_id=excluded.created_by_id, created_by_name=excluded.created_by_name,
-          sync_status='synced', source='d365', updated_at=excluded.updated_at`,
+          sync_status='synced', source='d365', updated_at=excluded.updated_at, synced_base=NULL
+        WHERE follow_ups.sync_status = 'synced'`,
         values,
       );
       // unchanged rows are still written (a reset watermark backfills new columns) but not counted

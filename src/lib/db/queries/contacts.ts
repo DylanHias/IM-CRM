@@ -3,7 +3,7 @@ import type { Contact } from '@/types/entities';
 import type { ContactRow } from '@/types/db';
 
 
-function rowToContact(row: ContactRow): Contact {
+export function rowToContact(row: ContactRow): Contact {
   return {
     id: row.id,
     customerId: row.customer_id,
@@ -253,7 +253,8 @@ export async function bulkUpsertContacts(
           country_id=excluded.country_id, country_name=excluded.country_name,
           cloud_contact=excluded.cloud_contact,
           sync_status='synced', source='d365',
-          synced_at=excluded.synced_at, updated_at=excluded.updated_at`,
+          synced_at=excluded.synced_at, updated_at=excluded.updated_at, synced_base=NULL
+        WHERE contacts.sync_status = 'synced'`,
         values,
       );
       // unchanged rows are still written (a reset watermark backfills new columns) but not counted
@@ -276,14 +277,6 @@ export async function updateContactNotes(contactId: string, notes: string): Prom
   await db.execute(
     `UPDATE contacts SET notes = $1, updated_at = $2 WHERE id = $3`,
     [notes, new Date().toISOString(), contactId]
-  );
-}
-
-export async function markContactSynced(id: string, remoteId: string): Promise<void> {
-  const db = await getDb();
-  await db.execute(
-    `UPDATE contacts SET sync_status = 'synced', remote_id = $1 WHERE id = $2`,
-    [remoteId, id]
   );
 }
 

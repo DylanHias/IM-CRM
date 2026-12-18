@@ -34,6 +34,30 @@ export async function initDb(): Promise<void> {
   }
   const db = await getDb();
   await runSchema(db);
+  await createSyncedBaseTriggers(db);
+}
+
+const SYNCED_TABLES = ['activities', 'follow_ups', 'contacts', 'opportunities'] as const;
+export type SyncedTable = (typeof SYNCED_TABLES)[number];
+
+/**
+ * Keeps in `synced_base` how a row was when it was last in sync, from its first unsent edit on, so that a push can
+ * leave out what the user did not change. A trigger, so that no write path can forget it. Made again at every start:
+ * rebuilding a table drops its triggers, and new columns have to be included.
+ */
+async function createSyncedBaseTriggers(db: Database): Promise<void> {
+  for (const table of SYNCED_TABLES) {
+    const columns = await db.select<{ name: string }[]>(`PRAGMA table_info(${table})`);
+    const pairs = columns.filter((c) => c.name !== 'synced_base').map((c) => `'${c.name}', OLD.${c.name}`);
+    await db.execute(`DROP TRIGGER IF EXISTS trg_${table}_synced_base`);
+    await db.execute(`
+      CREATE TRIGGER IF NOT EXISTS trg_${table}_synced_base AFTER UPDATE ON ${table}
+      WHEN OLD.sync_status = 'synced' AND NEW.sync_status != 'synced' AND OLD.remote_id IS NOT NULL
+      BEGIN
+        UPDATE ${table} SET synced_base = json_object(${pairs.join(', ')}) WHERE id = NEW.id;
+      END
+    `);
+  }
 }
 
 async function ensureTablesExist(db: Database): Promise<void> {
@@ -477,6 +501,10 @@ async function ensureAllColumns(db: Database): Promise<void> {
     ['opportunities', 'close_description',             'TEXT'],
     ['opportunities', 'secondary_owner_id',            'TEXT'],
     ['opportunities', 'secondary_owner_name',          'TEXT'],
+    ['activities',    'synced_base',                   'TEXT'],
+    ['follow_ups',    'synced_base',                   'TEXT'],
+    ['contacts',      'synced_base',                   'TEXT'],
+    ['opportunities', 'synced_base',                   'TEXT'],
     ['customer_revenue', 'active_end_customers',       'INTEGER'],
     ['customer_revenue', 'reseller_account',           'TEXT'],
   ];

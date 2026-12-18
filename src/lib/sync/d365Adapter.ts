@@ -6,6 +6,7 @@ import type {
 import { v4 as uuidv4 } from 'uuid';
 import { formatDisplayName } from '@/lib/utils/nameUtils';
 import { EMPTY_OPP_EXTRA_FIELDS, getStatusReasonCode as getStatusReasonCodeForPush } from '@/lib/opportunityRules';
+import { onlyChanges } from '@/lib/sync/onlyChanges';
 import { OPTION_SET_FIELDS, type OptionSetFieldKey } from '@/lib/sync/optionSetConfig';
 import type { LookupTableItem, LookupTableKey } from '@/types/lookupTable';
 import { mockCustomers } from '@/lib/mock/customers';
@@ -41,6 +42,20 @@ export interface OpportunityLookupValues {
   currencyId: string | null;
 }
 
+/** The last synced version of a record: an update sends only what differs from it. */
+export interface ActivityBase {
+  activity: Activity;
+  contactPhone: string | null;
+  contactRemoteId: string | null;
+}
+
+export interface OpportunityBase {
+  opportunity: Opportunity;
+  optionValues: OpportunityOptionValues;
+  lookupValues: OpportunityLookupValues;
+  contactRemoteId: string | null;
+}
+
 export interface LookupTableFetchResult {
   key: LookupTableKey;
   items: LookupTableItem[];
@@ -48,22 +63,22 @@ export interface LookupTableFetchResult {
 
 export interface ID365Adapter {
   fetchCustomers(token: string, lastSync?: string): Promise<Customer[]>;
-  fetchContacts(token: string, customerIds: Set<string>, lastSync?: string): Promise<Contact[]>;
-  fetchPhoneCalls(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]>;
-  fetchAppointments(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]>;
-  fetchAnnotations(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]>;
-  fetchTasks(token: string, customerIds: Set<string>, lastSync?: string): Promise<FollowUp[]>;
+  fetchContacts(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Contact[]>;
+  fetchPhoneCalls(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Activity[]>;
+  fetchAppointments(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Activity[]>;
+  fetchAnnotations(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Activity[]>;
+  fetchTasks(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<FollowUp[]>;
   fetchOptionSets(token: string): Promise<OptionSetData[]>;
   whoAmI(token: string): Promise<string>;
-  pushActivity(token: string, activity: Activity, callerD365Id?: string, contactPhone?: string | null, contactRemoteId?: string | null): Promise<string>;
-  pushFollowUp(token: string, followUp: FollowUp): Promise<string>;
+  pushActivity(token: string, activity: Activity, callerD365Id?: string, contactPhone?: string | null, contactRemoteId?: string | null, base?: ActivityBase | null): Promise<string>;
+  pushFollowUp(token: string, followUp: FollowUp, base?: FollowUp | null): Promise<string>;
   deleteActivity(token: string, remoteId: string, type: string): Promise<void>;
   deleteFollowUp(token: string, remoteId: string): Promise<void>;
-  fetchOpportunities(token: string, customerIds: Set<string>, ownerIds: Set<string>, lastSync?: string): Promise<Opportunity[]>;
-  pushOpportunity(token: string, opportunity: Opportunity, optionValues: OpportunityOptionValues, lookupValues: OpportunityLookupValues, contactRemoteId?: string | null): Promise<string>;
+  fetchOpportunities(token: string, customerIds: Set<string>, ownerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Opportunity[]>;
+  pushOpportunity(token: string, opportunity: Opportunity, optionValues: OpportunityOptionValues, lookupValues: OpportunityLookupValues, contactRemoteId?: string | null, base?: OpportunityBase | null): Promise<string>;
   deleteOpportunity(token: string, remoteId: string): Promise<void>;
   fetchLookupTables(token: string): Promise<LookupTableFetchResult[]>;
-  pushContact(token: string, contact: Contact): Promise<string>;
+  pushContact(token: string, contact: Contact, base?: Contact | null): Promise<string>;
   deleteContact(token: string, remoteId: string): Promise<void>;
   setPrimaryContact(token: string, accountId: string, contactRemoteId: string): Promise<void>;
   pushAccountCloudOwners(token: string, accountId: string, owners: AccountCloudOwners): Promise<void>;
@@ -198,6 +213,9 @@ function mapD365ContactToContact(d365: D365Contact, now: string): Contact {
   };
 }
 
+
+const entityLogicalOf = (type: ActivityType) =>
+  type === 'call' ? 'phonecall' : type === 'note' ? 'annotation' : 'appointment';
 
 function activityStatusToD365State(
   status: Activity['activityStatus'],
@@ -462,6 +480,14 @@ function mapD365OpportunityToOpportunity(r: D365Opportunity, now: string): Oppor
   };
 }
 
+/** Limits a fetch to what changed since the last sync, plus the records asked for by id. */
+function changedSince(lastSync: string | undefined, idField: string, fetchAgain: string[] = []): string {
+  if (!lastSync) return '';
+  // One malformed id would make Dynamics refuse the whole request.
+  const ids = fetchAgain.filter((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id));
+  return ` and (${[`modifiedon gt ${lastSync}`, ...ids.map((id) => `${idField} eq ${id}`)].join(' or ')})`;
+}
+
 class RealD365Adapter implements ID365Adapter {
   private baseUrl = (process.env.NEXT_PUBLIC_D365_BASE_URL ?? '').replace(/\/+$/, '');
   private navPropertyCache = new Map<string, string | null>();
@@ -533,7 +559,7 @@ class RealD365Adapter implements ID365Adapter {
     return valid;
   }
 
-  async fetchContacts(token: string, customerIds: Set<string>, lastSync?: string): Promise<Contact[]> {
+  async fetchContacts(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Contact[]> {
     const select = [
       'contactid', '_parentcustomerid_value', 'firstname', 'lastname',
       'jobtitle', 'im360_jobfunctions', 'emailaddress1', 'telephone1', 'mobilephone',
@@ -542,7 +568,7 @@ class RealD365Adapter implements ID365Adapter {
     ].join(',');
 
     let filter = 'statecode eq 0 and _parentcustomerid_value ne null';
-    if (lastSync) filter += ` and modifiedon gt ${lastSync}`;
+    filter += changedSince(lastSync, 'contactid', fetchAgain);
     const url = `${this.baseUrl}/api/data/v9.2/contacts?$select=${select}&$filter=${encodeURIComponent(filter)}`;
     const now = new Date().toISOString();
     const records = await fetchAllPages<D365Contact>(url, token, 'Contacts');
@@ -551,7 +577,7 @@ class RealD365Adapter implements ID365Adapter {
       .filter((c) => customerIds.has(c.customerId));
   }
 
-  async fetchPhoneCalls(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]> {
+  async fetchPhoneCalls(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Activity[]> {
     const select = [
       'activityid', 'subject', 'description', 'im360_internalcomments',
       '_im360_account_value', '_regardingobjectid_value', '_im360_contact_value', '_ownerid_value',
@@ -559,7 +585,7 @@ class RealD365Adapter implements ID365Adapter {
     ].join(',');
 
     let filter = 'statecode ne 2 and (_im360_account_value ne null or _regardingobjectid_value ne null)';
-    if (lastSync) filter += ` and modifiedon gt ${lastSync}`;
+    filter += changedSince(lastSync, 'activityid', fetchAgain);
     const url = `${this.baseUrl}/api/data/v9.2/phonecalls?$select=${select}&$filter=${encodeURIComponent(filter)}`;
     const now = new Date().toISOString();
     const records = await fetchAllPages<D365PhoneCall>(url, token, 'Phone Calls');
@@ -568,7 +594,7 @@ class RealD365Adapter implements ID365Adapter {
       .filter((a) => customerIds.has(a.customerId));
   }
 
-  async fetchAppointments(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]> {
+  async fetchAppointments(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Activity[]> {
     const select = [
       'activityid', 'subject', 'description', 'im360_appointmenttype',
       '_im360_account_value', '_regardingobjectid_value', '_im360_contact_value', '_ownerid_value',
@@ -576,7 +602,7 @@ class RealD365Adapter implements ID365Adapter {
     ].join(',');
 
     let filter = 'statecode ne 2 and (_im360_account_value ne null or _regardingobjectid_value ne null) and im360_appointmenttype ne 1';
-    if (lastSync) filter += ` and modifiedon gt ${lastSync}`;
+    filter += changedSince(lastSync, 'activityid', fetchAgain);
     const url = `${this.baseUrl}/api/data/v9.2/appointments?$select=${select}&$filter=${encodeURIComponent(filter)}`;
     const now = new Date().toISOString();
     const records = await fetchAllPages<D365Appointment>(url, token, 'Appointments');
@@ -585,7 +611,7 @@ class RealD365Adapter implements ID365Adapter {
       .filter((a) => customerIds.has(a.customerId));
   }
 
-  async fetchAnnotations(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]> {
+  async fetchAnnotations(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Activity[]> {
     const select = [
       'annotationid', 'subject', 'notetext', '_objectid_value',
       'objecttypecode', '_ownerid_value', 'createdon', 'modifiedon', '_modifiedby_value',
@@ -596,7 +622,7 @@ class RealD365Adapter implements ID365Adapter {
     const minDate = oneYearAgo.toISOString();
 
     let filter = `objecttypecode eq 'account' and createdon gt ${minDate}`;
-    if (lastSync) filter += ` and modifiedon gt ${lastSync}`;
+    filter += changedSince(lastSync, 'annotationid', fetchAgain);
     const url = `${this.baseUrl}/api/data/v9.2/annotations?$select=${select}&$filter=${encodeURIComponent(filter)}`;
     const now = new Date().toISOString();
     const records = await fetchAllPages<D365Annotation>(url, token, 'Annotations');
@@ -605,7 +631,7 @@ class RealD365Adapter implements ID365Adapter {
       .filter((a) => customerIds.has(a.customerId));
   }
 
-  async fetchTasks(token: string, customerIds: Set<string>, lastSync?: string): Promise<FollowUp[]> {
+  async fetchTasks(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<FollowUp[]> {
     const select = [
       'activityid', 'subject', 'description', '_regardingobjectid_value',
       '_ownerid_value', 'scheduledend', 'statecode', 'actualend',
@@ -613,7 +639,7 @@ class RealD365Adapter implements ID365Adapter {
     ].join(',');
 
     let filter = '_regardingobjectid_value ne null';
-    if (lastSync) filter += ` and modifiedon gt ${lastSync}`;
+    filter += changedSince(lastSync, 'activityid', fetchAgain);
     const url = `${this.baseUrl}/api/data/v9.2/tasks?$select=${select}&$filter=${encodeURIComponent(filter)}`;
     const now = new Date().toISOString();
     const records = await fetchAllPages<D365Task>(url, token, 'Tasks');
@@ -622,7 +648,7 @@ class RealD365Adapter implements ID365Adapter {
       .filter((t) => customerIds.has(t.customerId));
   }
 
-  async fetchOpportunities(token: string, customerIds: Set<string>, ownerIds: Set<string>, lastSync?: string): Promise<Opportunity[]> {
+  async fetchOpportunities(token: string, customerIds: Set<string>, ownerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Opportunity[]> {
     if (ownerIds.size === 0) {
       console.warn('[sync] No team owner ids provided — skipping opportunity fetch');
       return [];
@@ -651,7 +677,7 @@ class RealD365Adapter implements ID365Adapter {
 
     const ownerClause = Array.from(ownerIds).map((id) => `_ownerid_value eq ${id}`).join(' or ');
     let filter = `statecode ne 3 and _parentaccountid_value ne null and (${ownerClause})`;
-    if (lastSync) filter += ` and modifiedon gt ${lastSync}`;
+    filter += changedSince(lastSync, 'opportunityid', fetchAgain);
     const url = `${this.baseUrl}/api/data/v9.2/opportunities?$select=${select}&$filter=${encodeURIComponent(filter)}`;
     const now = new Date().toISOString();
     const records = await fetchAllPages<D365Opportunity>(url, token, 'Opportunities');
@@ -714,11 +740,51 @@ class RealD365Adapter implements ID365Adapter {
     return data.UserId;
   }
 
-  async pushActivity(token: string, activity: Activity, callerD365Id?: string, contactPhone?: string | null, contactRemoteId?: string | null): Promise<string> {
-    const isUpdate = !!activity.remoteId;
+  /**
+   * Creates a record, or updates it with `changes`; returns its id. Without `If-Match` Dynamics creates a missing record
+   * from an update, and from the changes alone that would be a half-empty one. So when it is gone, all of it is sent.
+   */
+  private async writeRecord(
+    token: string,
+    entitySet: string,
+    label: string,
+    remoteId: string | null,
+    body: Record<string, unknown>,
+    changes: Record<string, unknown> | null,
+  ): Promise<string> {
+    if (remoteId && changes && Object.keys(changes).length === 0) return remoteId;
+    const write = (content: Record<string, unknown>, headers?: Record<string, string>) =>
+      fetch(`${this.baseUrl}/api/data/v9.2/${entitySet}${remoteId ? `(${remoteId})` : ''}`, {
+        method: remoteId ? 'PATCH' : 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'OData-MaxVersion': '4.0',
+          'OData-Version': '4.0',
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+          ...headers,
+        },
+        body: JSON.stringify(content),
+      });
+
+    let res = await (changes ? write(changes, { 'If-Match': '*' }) : write(body));
+    if (changes && res.status === 404) res = await write(body);
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`D365 push ${label} failed ${res.status}: ${text}`);
+    }
+    return remoteId ?? parseEntityIdHeader(res.headers.get('OData-EntityId'));
+  }
+
+  async pushActivity(
+    token: string,
+    activity: Activity,
+    callerD365Id?: string,
+    contactPhone?: string | null,
+    contactRemoteId?: string | null,
+    base?: ActivityBase | null,
+  ): Promise<string> {
     const accountBind = `/accounts(${activity.customerId})`;
-    let entitySet: string;
-    let body: Record<string, unknown>;
 
     // Activities reference contacts by D365 GUID (remoteId), not local UUID
     if (activity.contactId && !contactRemoteId) {
@@ -727,99 +793,75 @@ class RealD365Adapter implements ID365Adapter {
 
     // Resolve custom lookup nav property names (cached after first call)
     // Annotations use the standard polymorphic objectid lookup, not custom im360_* lookups
-    const entityLogical = activity.type === 'call' ? 'phonecall'
-      : activity.type === 'note' ? 'annotation' : 'appointment';
+    const entityLogical = entityLogicalOf(activity.type);
     const isAnnotation = entityLogical === 'annotation';
     const [accountNav, contactNav] = await Promise.all([
       isAnnotation ? Promise.resolve(null) : this.resolveNavProperty(token, entityLogical, 'im360_account'),
       !isAnnotation && contactRemoteId ? this.resolveNavProperty(token, entityLogical, 'im360_contact') : Promise.resolve(null),
     ]);
 
-    // Build custom lookup bindings using the resolved navigation property names
-    const customBindings: Record<string, string> = {};
-    if (accountNav) customBindings[`${accountNav}@odata.bind`] = accountBind;
-    if (contactNav && contactRemoteId) {
-      customBindings[`${contactNav}@odata.bind`] = `/contacts(${contactRemoteId})`;
-    }
+    const entitySet = `${entityLogical}s`;
+    if (!isAnnotation && !callerD365Id) throw new Error(`D365 push activity: callerD365Id required for ${entityLogical === 'phonecall' ? 'call' : 'appointment'}`);
 
-    if (activity.type === 'call') {
-      if (!callerD365Id) throw new Error('D365 push activity: callerD365Id required for call');
-      entitySet = 'phonecalls';
-      const parties: Record<string, unknown>[] = [
-        { 'partyid_systemuser@odata.bind': `/systemusers(${callerD365Id})`, participationtypemask: 1 },
+    const buildBody = (a: Activity, phone?: string | null, contactId?: string | null): Record<string, unknown> => {
+      const customerBind = `/accounts(${a.customerId})`;
+      // Custom lookup bindings use the resolved navigation property names
+      const customBindings: Record<string, string> = {};
+      if (accountNav) customBindings[`${accountNav}@odata.bind`] = customerBind;
+      if (contactNav && contactId) customBindings[`${contactNav}@odata.bind`] = `/contacts(${contactId})`;
+
+      const parties = (caller: number, contact: number): Record<string, unknown>[] => [
+        { 'partyid_systemuser@odata.bind': `/systemusers(${callerD365Id})`, participationtypemask: caller },
+        ...(contactId ? [{ 'partyid_contact@odata.bind': `/contacts(${contactId})`, participationtypemask: contact }] : []),
       ];
-      if (contactRemoteId) {
-        parties.push({ 'partyid_contact@odata.bind': `/contacts(${contactRemoteId})`, participationtypemask: 2 });
+
+      if (entityLogical === 'phonecall') {
+        return {
+          subject: a.subject,
+          description: a.description ?? '',
+          actualend: a.occurredAt,
+          scheduledend: a.occurredAt,
+          directioncode: a.direction !== 'incoming',
+          ...(phone && { phonenumber: phone }),
+          'regardingobjectid_account@odata.bind': customerBind,
+          ...customBindings,
+          phonecall_activity_parties: parties(1, 2),
+        };
       }
-      body = {
-        subject: activity.subject,
-        description: activity.description ?? '',
-        actualend: activity.occurredAt,
-        scheduledend: activity.occurredAt,
-        directioncode: activity.direction !== 'incoming',
-        ...(contactPhone && { phonenumber: contactPhone }),
-        'regardingobjectid_account@odata.bind': accountBind,
-        ...customBindings,
-        phonecall_activity_parties: parties,
-      };
-    } else if (activity.type === 'note') {
-      entitySet = 'annotations';
-      body = {
-        subject: activity.subject,
-        notetext: activity.description ?? '',
-        'objectid_account@odata.bind': accountBind,
-        ...customBindings,
-      };
-    } else {
+      if (isAnnotation) {
+        return {
+          subject: a.subject,
+          notetext: a.description ?? '',
+          'objectid_account@odata.bind': customerBind,
+        };
+      }
       // 'meeting' and 'visit' both map to appointment
-      if (!callerD365Id) throw new Error('D365 push activity: callerD365Id required for appointment');
-      entitySet = 'appointments';
-      const apptParties: Record<string, unknown>[] = [
-        { 'partyid_systemuser@odata.bind': `/systemusers(${callerD365Id})`, participationtypemask: 7 },
-      ];
-      if (contactRemoteId) {
-        apptParties.push({ 'partyid_contact@odata.bind': `/contacts(${contactRemoteId})`, participationtypemask: 5 });
-      }
-      body = {
-        subject: activity.subject,
-        description: activity.description || activity.subject,
-        scheduledstart: activity.startTime ?? activity.occurredAt,
-        scheduledend: activity.occurredAt,
-        im360_appointmenttype: activity.type === 'visit' ? 2 : 0,
-        'regardingobjectid_account@odata.bind': accountBind,
+      return {
+        subject: a.subject,
+        // the subject now, also for the last synced version: renaming is not a change of an empty description
+        description: a.description || activity.subject,
+        scheduledstart: a.startTime ?? a.occurredAt,
+        scheduledend: a.occurredAt,
+        im360_appointmenttype: a.type === 'visit' ? 2 : 0,
+        'regardingobjectid_account@odata.bind': customerBind,
         ...customBindings,
-        appointment_activity_parties: apptParties,
+        appointment_activity_parties: parties(7, 5),
       };
-    }
+    };
 
-    const endpoint = isUpdate
-      ? `${this.baseUrl}/api/data/v9.2/${entitySet}(${activity.remoteId})`
-      : `${this.baseUrl}/api/data/v9.2/${entitySet}`;
+    // A change between call, note and appointment addresses another table, where none of it is known yet.
+    const known = base && entityLogicalOf(base.activity.type) === entityLogical ? base : null;
+    const body = buildBody(activity, contactPhone, contactRemoteId);
+    const changes = known && onlyChanges(body, buildBody(known.activity, known.contactPhone, known.contactRemoteId));
+    const sendStatus = !isAnnotation && activity.activityStatus !== 'open' && activity.activityStatus !== known?.activity.activityStatus;
+    // Dynamics views hide activities without this account, so every update carries it.
+    if (changes && accountNav && (sendStatus || Object.keys(changes).length > 0)) changes[`${accountNav}@odata.bind`] = accountBind;
 
-    const res = await fetch(endpoint, {
-      method: isUpdate ? 'PATCH' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'OData-MaxVersion': '4.0',
-        'OData-Version': '4.0',
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`D365 push activity failed ${res.status}: ${text}`);
-    }
-
-    const resolvedId = isUpdate
-      ? activity.remoteId!
-      : parseEntityIdHeader(res.headers.get('OData-EntityId'));
+    const resolvedId = await this.writeRecord(token, entitySet, 'activity', activity.remoteId, body, changes);
 
     // D365 won't accept statecode/statuscode in the main body — set state via separate PATCH
     // Skip if open — D365 creates records as Open by default
-    if ((activity.type === 'call' || activity.type === 'meeting' || activity.type === 'visit') && activity.activityStatus !== 'open') {
+    if (sendStatus) {
       const stateBody = activityStatusToD365State(activity.activityStatus, activity.type);
       const closeRes = await fetch(
         `${this.baseUrl}/api/data/v9.2/${entitySet}(${resolvedId})`,
@@ -842,51 +884,32 @@ class RealD365Adapter implements ID365Adapter {
     return resolvedId;
   }
 
-  async pushFollowUp(token: string, followUp: FollowUp): Promise<string> {
+  async pushFollowUp(token: string, followUp: FollowUp, base?: FollowUp | null): Promise<string> {
     const isUpdate = !!followUp.remoteId;
     const accountBind = `/accounts(${followUp.customerId})`;
 
     // Resolve custom im360_account lookup (same pattern as phone calls / appointments)
     const accountNav = await this.resolveNavProperty(token, 'task', 'im360_account');
 
-    const body: Record<string, unknown> = {
-      subject: followUp.title,
-      description: followUp.description ?? '',
-      scheduledend: followUp.dueDate,
-      'regardingobjectid_account@odata.bind': accountBind,
-    };
-    if (accountNav) body[`${accountNav}@odata.bind`] = accountBind;
-
-    const endpoint = isUpdate
-      ? `${this.baseUrl}/api/data/v9.2/tasks(${followUp.remoteId})`
-      : `${this.baseUrl}/api/data/v9.2/tasks`;
-
-    const res = await fetch(endpoint, {
-      method: isUpdate ? 'PATCH' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'OData-MaxVersion': '4.0',
-        'OData-Version': '4.0',
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(body),
+    const buildBody = (f: FollowUp): Record<string, unknown> => ({
+      subject: f.title,
+      description: f.description ?? '',
+      scheduledend: f.dueDate,
+      'regardingobjectid_account@odata.bind': `/accounts(${f.customerId})`,
+      ...(accountNav && { [`${accountNav}@odata.bind`]: `/accounts(${f.customerId})` }),
     });
+    const body = buildBody(followUp);
+    const changes = base ? onlyChanges(body, buildBody(base)) : null;
+    const sendStatus = base ? followUp.completed !== base.completed : followUp.completed || isUpdate;
+    // Dynamics views hide tasks without this account, so every update carries it.
+    if (changes && accountNav && (sendStatus || Object.keys(changes).length > 0)) changes[`${accountNav}@odata.bind`] = accountBind;
 
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`D365 push follow-up failed ${res.status}: ${text}`);
-    }
-
-    const resolvedId = isUpdate
-      ? followUp.remoteId!
-      : parseEntityIdHeader(res.headers.get('OData-EntityId'));
+    const resolvedId = await this.writeRecord(token, 'tasks', 'follow-up', followUp.remoteId, body, changes);
 
     // D365 won't accept statecode/statuscode in the main body — set state via separate PATCH
     // Task states: 0=Open/statuscode 3, 1=Completed/statuscode 5
     const currentlyCompleted = followUp.completed;
-    const needsStateChange = currentlyCompleted || (isUpdate && !currentlyCompleted);
-    if (needsStateChange) {
+    if (sendStatus) {
       const stateBody = currentlyCompleted
         ? { statecode: 1, statuscode: 5 }
         : { statecode: 0, statuscode: 3 };
@@ -984,6 +1007,7 @@ class RealD365Adapter implements ID365Adapter {
     optionValues: OpportunityOptionValues,
     lookupValues: OpportunityLookupValues,
     contactRemoteId?: string | null,
+    base?: OpportunityBase | null,
   ): Promise<string> {
     const isUpdate = !!opportunity.remoteId;
 
@@ -991,70 +1015,79 @@ class RealD365Adapter implements ID365Adapter {
       throw new Error(`Contact ${opportunity.contactId} not yet synced to D365`);
     }
 
-    const body: Record<string, unknown> = {
-      name: opportunity.subject,
-      closeprobability: opportunity.probability,
-      im360_multivendoropportunity: opportunity.multiVendorOpportunity,
-      'parentaccountid@odata.bind': `/accounts(${opportunity.customerId})`,
+    const buildBody = (o: Opportunity, options: OpportunityOptionValues, lookups: OpportunityLookupValues, contactId?: string | null): Record<string, unknown> => {
+      const body: Record<string, unknown> = {
+        name: o.subject,
+        closeprobability: o.probability,
+        im360_multivendoropportunity: o.multiVendorOpportunity,
+        'parentaccountid@odata.bind': `/accounts(${o.customerId})`,
+      };
+
+      if (o.estimatedRevenue != null) body.estimatedvalue = o.estimatedRevenue;
+      if (o.expirationDate) {
+        body.estimatedclosedate = o.expirationDate;
+      }
+      if (o.customerNeed) body.customerneed = o.customerNeed;
+      if (o.bcn) body.im360_bcn = o.bcn;
+      if (contactId) body['parentcontactid@odata.bind'] = `/contacts(${contactId})`;
+
+      // Picklists (numeric option set values)
+      if (options.stage != null) body.im360_oppstage = options.stage;
+      if (options.sellType != null) body.im360_opptype = options.sellType;
+      if (options.opportunityType != null) body.im360_drpboxopptype = options.opportunityType;
+      if (options.recordType != null) body.im360_recordtype = options.recordType;
+      if (options.source != null) body.im360_source = options.source;
+      if (options.singleOrCrossSell != null) body.im360_singleorcrosssell = options.singleOrCrossSell;
+      if (options.awsPartnerType != null) body.im360_awspartnertype1 = options.awsPartnerType;
+      if (options.awsServiceType != null) body.im360_awsservicetype = options.awsServiceType;
+      if (options.apnTagging != null) body.im360_apntagging = options.apnTagging;
+      if (options.endUserType != null) body.im360_endusertype = options.endUserType;
+      if (options.supportType != null) body.im360_supporttype = options.supportType;
+      if (options.migrationType != null) body.im360_migrationtype = options.migrationType;
+      if (options.publicSectorSegment != null) body.im360_publicsectorsegment = options.publicSectorSegment;
+
+      // Strings + scalars
+      if (o.estimatedMRR != null) body.im360_estimatedmrr = o.estimatedMRR;
+      if (o.annualRevenue != null) body.im360_annualrevenue = o.annualRevenue;
+      if (o.estimatedMargin != null) body.im360_estimatedmarginvalue = o.estimatedMargin;
+      if (o.apnId) body.im360_apnid = o.apnId;
+      if (o.payerAccount) body.im360_payeraccount = o.payerAccount;
+      if (o.existingPayeeAccount) body.im360_existingpayeeaccount = o.existingPayeeAccount;
+      if (o.consolidationAcceptanceDate) body.im360_consolidationacceptancedate = o.consolidationAcceptanceDate;
+      if (o.msCspTenant) body.im360_mscsptenant = o.msCspTenant;
+      if (o.mpnId) body.im360_mpnid = o.mpnId;
+      if (o.competitiveWinback) body.im360_competitivewinback = o.competitiveWinback;
+
+      // Lookups
+      const vendorIds = lookups.primaryVendorIds;
+      if (vendorIds.length > 0) {
+        body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${vendorIds[0]})`;
+      }
+      if (lookups.serviceNameId) {
+        body['im360_ServiceName1@odata.bind'] = `/im360_servicenames(${lookups.serviceNameId})`;
+      }
+      if (lookups.countryId) {
+        body['im360_Country@odata.bind'] = `/im360_countries(${lookups.countryId})`;
+      }
+      if (lookups.currencyId) {
+        body['transactioncurrencyid@odata.bind'] = `/transactioncurrencies(${lookups.currencyId})`;
+      }
+      // Secondary owner: bind to systemuser, or explicitly clear with null when removed.
+      if (o.secondaryOwnerId) {
+        body['im360_SecondaryOwner@odata.bind'] = `/systemusers(${o.secondaryOwnerId})`;
+      } else if (isUpdate) {
+        body['im360_SecondaryOwner@odata.bind'] = null;
+      }
+      return body;
     };
 
-    if (opportunity.estimatedRevenue != null) body.estimatedvalue = opportunity.estimatedRevenue;
-    if (opportunity.expirationDate) {
-      body.estimatedclosedate = opportunity.expirationDate;
-    }
-    if (opportunity.customerNeed) body.customerneed = opportunity.customerNeed;
-    if (opportunity.bcn) body.im360_bcn = opportunity.bcn;
-    if (contactRemoteId) body['parentcontactid@odata.bind'] = `/contacts(${contactRemoteId})`;
-
-    // Picklists (numeric option set values)
-    if (optionValues.stage != null) body.im360_oppstage = optionValues.stage;
-    if (optionValues.sellType != null) body.im360_opptype = optionValues.sellType;
-    if (optionValues.opportunityType != null) body.im360_drpboxopptype = optionValues.opportunityType;
-    if (optionValues.recordType != null) body.im360_recordtype = optionValues.recordType;
-    if (optionValues.source != null) body.im360_source = optionValues.source;
-    if (optionValues.singleOrCrossSell != null) body.im360_singleorcrosssell = optionValues.singleOrCrossSell;
-    if (optionValues.awsPartnerType != null) body.im360_awspartnertype1 = optionValues.awsPartnerType;
-    if (optionValues.awsServiceType != null) body.im360_awsservicetype = optionValues.awsServiceType;
-    if (optionValues.apnTagging != null) body.im360_apntagging = optionValues.apnTagging;
-    if (optionValues.endUserType != null) body.im360_endusertype = optionValues.endUserType;
-    if (optionValues.supportType != null) body.im360_supporttype = optionValues.supportType;
-    if (optionValues.migrationType != null) body.im360_migrationtype = optionValues.migrationType;
-    if (optionValues.publicSectorSegment != null) body.im360_publicsectorsegment = optionValues.publicSectorSegment;
-
-    // Strings + scalars
-    if (opportunity.estimatedMRR != null) body.im360_estimatedmrr = opportunity.estimatedMRR;
-    if (opportunity.annualRevenue != null) body.im360_annualrevenue = opportunity.annualRevenue;
-    if (opportunity.estimatedMargin != null) body.im360_estimatedmarginvalue = opportunity.estimatedMargin;
-    if (opportunity.apnId) body.im360_apnid = opportunity.apnId;
-    if (opportunity.payerAccount) body.im360_payeraccount = opportunity.payerAccount;
-    if (opportunity.existingPayeeAccount) body.im360_existingpayeeaccount = opportunity.existingPayeeAccount;
-    if (opportunity.consolidationAcceptanceDate) body.im360_consolidationacceptancedate = opportunity.consolidationAcceptanceDate;
-    if (opportunity.msCspTenant) body.im360_mscsptenant = opportunity.msCspTenant;
-    if (opportunity.mpnId) body.im360_mpnid = opportunity.mpnId;
-    if (opportunity.competitiveWinback) body.im360_competitivewinback = opportunity.competitiveWinback;
-
-    // Lookups
     const vendorIds = lookupValues.primaryVendorIds;
-    if (vendorIds.length > 0) {
-      body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${vendorIds[0]})`;
-    }
-    if (lookupValues.serviceNameId) {
-      body['im360_ServiceName1@odata.bind'] = `/im360_servicenames(${lookupValues.serviceNameId})`;
-    }
-    if (lookupValues.countryId) {
-      body['im360_Country@odata.bind'] = `/im360_countries(${lookupValues.countryId})`;
-    }
-    if (lookupValues.currencyId) {
-      body['transactioncurrencyid@odata.bind'] = `/transactioncurrencies(${lookupValues.currencyId})`;
-    }
-    // Secondary owner: bind to systemuser, or explicitly clear with null when removed.
-    if (opportunity.secondaryOwnerId) {
-      body['im360_SecondaryOwner@odata.bind'] = `/systemusers(${opportunity.secondaryOwnerId})`;
-    } else if (isUpdate) {
-      body['im360_SecondaryOwner@odata.bind'] = null;
+    let body = buildBody(opportunity, optionValues, lookupValues, contactRemoteId);
+    if (base) {
+      body = onlyChanges(body, buildBody(base.opportunity, base.optionValues, base.lookupValues, base.contactRemoteId));
     }
 
-    if (isUpdate) await this.dropUnchangedOpportunityFields(token, opportunity, body);
+    if (isUpdate && Object.keys(body).length > 0) await this.dropUnchangedOpportunityFields(token, opportunity, body);
     const sentFields = Object.keys(body);
 
     const endpoint = isUpdate
@@ -1102,20 +1135,21 @@ class RealD365Adapter implements ID365Adapter {
     // Close-as-won/lost flow: D365 rejects PATCH on statecode for opportunities — must use
     // the dedicated WinOpportunity/LoseOpportunity actions, which take the close activity inline
     // and set actualvalue/actualclosedate on the opportunity automatically.
-    if (opportunity.status !== 'Open') {
-      const statusReason = opportunity.statusReason
-        ? getStatusReasonCodeForPush(opportunity.statusReason, opportunity.status)
-        : null;
-      const action = opportunity.status === 'Won' ? 'WinOpportunity' : 'LoseOpportunity';
-      const defaultStatus = opportunity.status === 'Won' ? 3 : 4;
-
+    const closeRequest = (o: Opportunity) => {
       const opportunityClose: Record<string, unknown> = {
-        subject: `${opportunity.status}: ${opportunity.subject}`.slice(0, 200),
+        // the subject now, also for the last synced version: renaming does not close it again
+        subject: `${o.status}: ${opportunity.subject}`.slice(0, 200),
         'opportunityid@odata.bind': `/opportunities(${resolvedId})`,
       };
-      if (opportunity.actualRevenue != null) opportunityClose.actualrevenue = opportunity.actualRevenue;
-      if (opportunity.closeDate) opportunityClose.actualend = opportunity.closeDate;
-      if (opportunity.closeDescription) opportunityClose.description = opportunity.closeDescription;
+      if (o.actualRevenue != null) opportunityClose.actualrevenue = o.actualRevenue;
+      if (o.closeDate) opportunityClose.actualend = o.closeDate;
+      if (o.closeDescription) opportunityClose.description = o.closeDescription;
+      const statusReason = o.statusReason && o.status !== 'Open' ? getStatusReasonCodeForPush(o.statusReason, o.status) : null;
+      return { Status: statusReason ?? (o.status === 'Won' ? 3 : 4), OpportunityClose: opportunityClose };
+    };
+    const closing = closeRequest(opportunity);
+    if (opportunity.status !== 'Open' && (!base || Object.keys(onlyChanges(closing, closeRequest(base.opportunity))).length > 0)) {
+      const action = opportunity.status === 'Won' ? 'WinOpportunity' : 'LoseOpportunity';
 
       const actionRes = await fetch(`${this.baseUrl}/api/data/v9.2/${action}`, {
         method: 'POST',
@@ -1125,10 +1159,7 @@ class RealD365Adapter implements ID365Adapter {
           'OData-Version': '4.0',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          Status: statusReason ?? defaultStatus,
-          OpportunityClose: opportunityClose,
-        }),
+        body: JSON.stringify(closing),
       });
       if (!actionRes.ok) {
         console.error(`[opportunity] Failed to set opportunity status to ${opportunity.status} (${resolvedId}):`, await actionRes.text());
@@ -1208,8 +1239,13 @@ class RealD365Adapter implements ID365Adapter {
     ];
   }
 
-  async pushContact(token: string, contact: Contact): Promise<string> {
-    const isUpdate = !!contact.remoteId;
+  async pushContact(token: string, contact: Contact, base?: Contact | null): Promise<string> {
+    const body = this.buildContactBody(contact);
+    const changes = base ? onlyChanges(body, this.buildContactBody(base)) : null;
+    return this.writeRecord(token, 'contacts', 'contact', contact.remoteId, body, changes);
+  }
+
+  private buildContactBody(contact: Contact): Record<string, unknown> {
     const body: Record<string, unknown> = {
       firstname: contact.firstName,
       lastname: contact.lastName,
@@ -1223,29 +1259,7 @@ class RealD365Adapter implements ID365Adapter {
     if (contact.countryId) body['im360_countryId@odata.bind'] = `/im360_countries(${contact.countryId})`;
     if (contact.contactTypeId) body['im360_contacttypes@odata.bind'] = `/im360_contacttypes(${contact.contactTypeId})`;
 
-    const endpoint = isUpdate
-      ? `${this.baseUrl}/api/data/v9.2/contacts(${contact.remoteId})`
-      : `${this.baseUrl}/api/data/v9.2/contacts`;
-
-    const res = await fetch(endpoint, {
-      method: isUpdate ? 'PATCH' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'OData-MaxVersion': '4.0',
-        'OData-Version': '4.0',
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`D365 push contact failed ${res.status}: ${text}`);
-    }
-
-    if (isUpdate) return contact.remoteId!;
-    return parseEntityIdHeader(res.headers.get('OData-EntityId'));
+    return body;
   }
 
   async deleteContact(token: string, remoteId: string): Promise<void> {

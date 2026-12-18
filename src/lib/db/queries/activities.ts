@@ -3,7 +3,7 @@ import type { Activity } from '@/types/entities';
 import type { ActivityRow } from '@/types/db';
 
 
-function rowToActivity(row: ActivityRow): Activity {
+export function rowToActivity(row: ActivityRow): Activity {
   return {
     id: row.id,
     customerId: row.customer_id,
@@ -40,12 +40,6 @@ export async function queryActivitiesByCustomer(customerId: string): Promise<Act
     [customerId]
   );
   return rows.map(rowToActivity);
-}
-
-export async function queryActivityRemoteId(id: string): Promise<string | null> {
-  const db = await getDb();
-  const rows = await db.select<{ remote_id: string | null }[]>(`SELECT remote_id FROM activities WHERE id=$1`, [id]);
-  return rows[0]?.remote_id ?? null;
 }
 
 /** Includes activities whose last push failed, so they are retried instead of staying local forever. */
@@ -113,19 +107,11 @@ export async function deleteActivity(id: string): Promise<{ remoteId: string | n
   return null;
 }
 
-export async function markActivitySynced(id: string, remoteId: string): Promise<void> {
-  const db = await getDb();
-  await db.execute(
-    `UPDATE activities SET sync_status = 'synced', remote_id = $1, updated_at = $2 WHERE id = $3`,
-    [remoteId, new Date().toISOString(), id]
-  );
-}
-
 export async function markActivitySyncError(id: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE activities SET sync_status = 'error', updated_at = $1 WHERE id = $2`,
-    [new Date().toISOString(), id]
+    `UPDATE activities SET sync_status = 'error' WHERE id = $1`,
+    [id]
   );
 }
 
@@ -167,7 +153,7 @@ export async function upsertPulledActivity(activity: Activity): Promise<boolean>
     await db.execute(
       `UPDATE activities SET customer_id=$1, contact_id=$2, type=$3, subject=$4, description=$5,
        occurred_at=$6, start_time=$7, activity_status=$8, direction=$9, created_by_id=$10, created_by_name=$11,
-       sync_status='synced', source='d365', updated_at=$12
+       sync_status='synced', source='d365', updated_at=$12, synced_base=NULL
        WHERE remote_id=$13`,
       [
         activity.customerId, contactId, activity.type,
@@ -302,7 +288,8 @@ export async function bulkUpsertActivities(
           occurred_at=excluded.occurred_at, start_time=excluded.start_time,
           activity_status=excluded.activity_status, direction=excluded.direction,
           created_by_id=excluded.created_by_id, created_by_name=excluded.created_by_name,
-          sync_status='synced', source='d365', updated_at=excluded.updated_at`,
+          sync_status='synced', source='d365', updated_at=excluded.updated_at, synced_base=NULL
+        WHERE activities.sync_status = 'synced'`,
         values,
       );
       // unchanged rows are still written (a reset watermark backfills new columns) but not counted

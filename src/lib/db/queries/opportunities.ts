@@ -4,7 +4,7 @@ import type { OpportunityRow } from '@/types/db';
 import { daysSinceSql, lastContactSql, paramBinder } from '@/lib/reports/sql';
 
 
-function rowToOpportunity(row: OpportunityRow): Opportunity {
+export function rowToOpportunity(row: OpportunityRow): Opportunity {
   return {
     id: row.id,
     customerId: row.customer_id,
@@ -284,19 +284,11 @@ export async function queryMyRecentOpportunitiesLatest(
   return rows.map(rowToOpportunity);
 }
 
-export async function markOpportunitySynced(id: string, remoteId: string): Promise<void> {
-  const db = await getDb();
-  await db.execute(
-    `UPDATE opportunities SET sync_status = 'synced', remote_id = $1, updated_at = $2 WHERE id = $3`,
-    [remoteId, new Date().toISOString(), id]
-  );
-}
-
 export async function markOpportunitySyncError(id: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE opportunities SET sync_status = 'error', updated_at = $1 WHERE id = $2`,
-    [new Date().toISOString(), id]
+    `UPDATE opportunities SET sync_status = 'error' WHERE id = $1`,
+    [id]
   );
 }
 
@@ -449,7 +441,8 @@ export async function bulkUpsertOpportunities(
           close_date=excluded.close_date, competitor_id=excluded.competitor_id,
           close_description=excluded.close_description, opportunity_number=excluded.opportunity_number,
           secondary_owner_id=excluded.secondary_owner_id, secondary_owner_name=excluded.secondary_owner_name,
-          estimated_margin=excluded.estimated_margin`,
+          estimated_margin=excluded.estimated_margin, synced_base=NULL
+        WHERE opportunities.sync_status = 'synced'`,
         values,
       );
       // unchanged rows are still written (a reset watermark backfills new columns) but not counted
@@ -494,7 +487,7 @@ export async function upsertPulledOpportunity(opp: Opportunity): Promise<boolean
         multi_vendor_opportunity=$6, sell_type=$7, primary_vendor=$8,
         opportunity_type=$9, stage=$10, probability=$11, expiration_date=$12,
         estimated_revenue=$13, currency=$14, country=$15, source=$16, record_type=$17,
-        customer_need=$18, sync_status='synced', updated_at=$19,
+        customer_need=$18, sync_status='synced', updated_at=$19, synced_base=NULL,
         single_or_cross_sell=$20, estimated_mrr=$21, annual_revenue=$22,
         apn_id=$23, aws_partner_type=$24, aws_service_type=$25, apn_tagging=$26,
         end_user_type=$27, support_type=$28, payer_account=$29,

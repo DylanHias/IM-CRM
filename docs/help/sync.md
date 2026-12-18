@@ -75,6 +75,8 @@ On the right, **History** shows your recent sync runs in a table, 20 per page:
 
 Items waiting to sync show a small **"Pending sync"** badge in their respective lists (Activities, Follow-Ups). They are sent again on the next sync. If Dynamics 365 refused an item, activities, follow-ups and contacts show a **"Sync error"** badge instead. Your version is kept and sent again at every sync, without you saving it again. Until it is accepted, changes colleagues make to that item don't come in. Refused activities, follow-ups and opportunities also stay under **Waiting to sync**.
 
+When an item is sent, only the fields you changed go to Dynamics 365. If a colleague changed another field of the same item in the meantime, both changes are kept, and theirs comes in at the next sync. If you both changed the same field, your version wins.
+
 ## Pending Label
 
 When changes are waiting to sync, an orange **pending** label appears in the title bar next to **Online**, with the number of waiting changes. Hover over it to see what kind of changes they are, and click it to open the Sync page. While a sync runs it shows **Syncing…**, and it disappears once everything has been sent.

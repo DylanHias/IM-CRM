@@ -2,18 +2,20 @@ import { isOnline, isTauriApp } from '@/lib/utils/offlineUtils';
 import { getAccessToken } from '@/lib/auth/authHelpers';
 import { d365Request } from '@/lib/auth/msalConfig';
 import { getD365Adapter } from '@/lib/sync/d365Adapter';
-import { markActivitySynced, queryActivityRemoteId } from '@/lib/db/queries/activities';
-import { markFollowUpSynced, queryFollowUpRemoteId } from '@/lib/db/queries/followups';
-import { markOpportunitySynced, queryOpportunityRemoteId } from '@/lib/db/queries/opportunities';
-import { markContactSynced, queryContactPushInfo } from '@/lib/db/queries/contacts';
+import { rowToActivity } from '@/lib/db/queries/activities';
+import { rowToFollowUp } from '@/lib/db/queries/followups';
+import { queryOpportunityRemoteId, rowToOpportunity } from '@/lib/db/queries/opportunities';
+import { queryContactPushInfo, rowToContact } from '@/lib/db/queries/contacts';
+import { markRowSynced, queryStoredRow, type SyncedRow } from '@/lib/db/queries/syncedBase';
+import type { SyncedTable } from '@/lib/db/client';
 import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
 import { queryOptionSetValue } from '@/lib/db/queries/optionSets';
 import { queryLookupTableIds } from '@/lib/db/queries/lookupTables';
 import type { LookupTableKey } from '@/types/lookupTable';
 import type { Activity, Contact, FollowUp, Opportunity } from '@/types/entities';
+import type { ActivityRow, ContactRow, FollowUpRow, OpportunityRow } from '@/types/db';
 import type { OpportunityOptionValues, OpportunityLookupValues, AccountCloudOwners, AccountVendorIds } from '@/lib/sync/d365Adapter';
 
-// Every push below looks up a missing remoteId: the caller's copy can predate a background sync that already created the record in D365.
 async function tryDirectPush<T>(
   pushFn: (token: string) => Promise<T>,
 ): Promise<{ success: true; result: T } | { success: false; error?: string }> {
@@ -54,23 +56,78 @@ async function getCallerD365Id(token: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * Sends a record as it is stored now, and marks it as synced. The caller's copy can predate a later edit, or a
+ * background sync that already created the record in D365. `base` is the last synced version, null when unknown.
+ */
+async function pushStored<T extends { id: string }, Row extends SyncedRow>(
+  table: SyncedTable,
+  record: T,
+  toEntity: (row: Row) => T,
+  send: (record: T, base: T | null) => Promise<string>,
+): Promise<string> {
+  const row = await queryStoredRow<Row>(table, record.id);
+  if (!row) return send(record, null);
+  const current = toEntity(row);
+  let base: T | null = null;
+  if (row.remote_id && row.sync_status === 'synced') base = current; // sent meanwhile: nothing left to send
+  else if (row.remote_id && row.synced_base) base = toEntity(JSON.parse(row.synced_base) as Row);
+  const remoteId = await send(current, base);
+  await markRowSynced(table, row, remoteId);
+  return remoteId;
+}
+
+const contactInfoOf = async (record: { contactId: string | null }) => {
+  const info = record.contactId ? await queryContactPushInfo(record.contactId) : null;
+  return { contactPhone: info?.phone ?? null, contactRemoteId: info?.remoteId ?? null };
+};
+
+export function pushStoredActivity(token: string, activity: Activity, callerD365Id?: string): Promise<string> {
+  return pushStored('activities', activity, (row: ActivityRow) => rowToActivity(row), async (current, base) => {
+    const contact = await contactInfoOf(current);
+    return getD365Adapter().pushActivity(
+      token, current, callerD365Id, contact.contactPhone, contact.contactRemoteId,
+      base && { activity: base, ...(await contactInfoOf(base)) },
+    );
+  });
+}
+
+export function pushStoredFollowUp(token: string, followUp: FollowUp): Promise<string> {
+  return pushStored('follow_ups', followUp, (row: FollowUpRow) => rowToFollowUp(row), (current, base) =>
+    getD365Adapter().pushFollowUp(token, current, base));
+}
+
+export function pushStoredContact(token: string, contact: Contact): Promise<string> {
+  return pushStored('contacts', contact, (row: ContactRow) => rowToContact(row), (current, base) =>
+    getD365Adapter().pushContact(token, current, base));
+}
+
+export function pushStoredOpportunity(token: string, opportunity: Opportunity): Promise<string> {
+  const resolve = async (o: Opportunity) => {
+    const [optionValues, lookupValues, { contactRemoteId }] = await Promise.all([
+      resolveOpportunityOptionValues(o),
+      resolveOpportunityLookupValues(o),
+      contactInfoOf(o),
+    ]);
+    return { opportunity: o, optionValues, lookupValues, contactRemoteId };
+  };
+  return pushStored('opportunities', opportunity, (row: OpportunityRow) => rowToOpportunity(row), async (stored, base) => {
+    const remoteId = stored.remoteId ?? await queryOpportunityRemoteId(stored.id);
+    const current = await resolve({ ...stored, remoteId });
+    return getD365Adapter().pushOpportunity(
+      token, current.opportunity, current.optionValues, current.lookupValues, current.contactRemoteId,
+      base && await resolve(base),
+    );
+  });
+}
+
 export type DirectPushResult = { remoteId: string } | { error: string } | null;
 
 export async function directPushActivity(
   activity: Activity,
 ): Promise<DirectPushResult> {
-  const result = await tryDirectPush(async (token) => {
-    const adapter = getD365Adapter();
-    const d365Id = await getCallerD365Id(token);
-    const contactInfo = activity.contactId ? await queryContactPushInfo(activity.contactId) : null;
-    const remoteId = activity.remoteId ?? await queryActivityRemoteId(activity.id);
-    return adapter.pushActivity(token, { ...activity, remoteId }, d365Id, contactInfo?.phone ?? null, contactInfo?.remoteId ?? null);
-  });
-
-  if (result.success) {
-    await markActivitySynced(activity.id, result.result);
-    return { remoteId: result.result };
-  }
+  const result = await tryDirectPush(async (token) => pushStoredActivity(token, activity, await getCallerD365Id(token)));
+  if (result.success) return { remoteId: result.result };
   if (result.error) return { error: result.error };
   return null;
 }
@@ -78,16 +135,8 @@ export async function directPushActivity(
 export async function directPushFollowUp(
   followUp: FollowUp,
 ): Promise<DirectPushResult> {
-  const result = await tryDirectPush(async (token) => {
-    const adapter = getD365Adapter();
-    const remoteId = followUp.remoteId ?? await queryFollowUpRemoteId(followUp.id);
-    return adapter.pushFollowUp(token, { ...followUp, remoteId });
-  });
-
-  if (result.success) {
-    await markFollowUpSynced(followUp.id, result.result);
-    return { remoteId: result.result };
-  }
+  const result = await tryDirectPush((token) => pushStoredFollowUp(token, followUp));
+  if (result.success) return { remoteId: result.result };
   if (result.error) return { error: result.error };
   return null;
 }
@@ -95,17 +144,8 @@ export async function directPushFollowUp(
 export async function directPushContact(
   contact: Contact,
 ): Promise<{ remoteId: string } | null> {
-  const result = await tryDirectPush(async (token) => {
-    const adapter = getD365Adapter();
-    const remoteId = contact.remoteId ?? (await queryContactPushInfo(contact.id))?.remoteId ?? null;
-    return adapter.pushContact(token, { ...contact, remoteId });
-  });
-
-  if (result.success) {
-    await markContactSynced(contact.id, result.result);
-    return { remoteId: result.result };
-  }
-  return null;
+  const result = await tryDirectPush((token) => pushStoredContact(token, contact));
+  return result.success ? { remoteId: result.result } : null;
 }
 
 export async function directDeleteContact(
@@ -196,21 +236,8 @@ export async function resolveOpportunityLookupValues(opportunity: Opportunity): 
 export async function directPushOpportunity(
   opportunity: Opportunity,
 ): Promise<DirectPushResult> {
-  const result = await tryDirectPush(async (token) => {
-    const adapter = getD365Adapter();
-    const [optionValues, lookupValues, contactInfo] = await Promise.all([
-      resolveOpportunityOptionValues(opportunity),
-      resolveOpportunityLookupValues(opportunity),
-      opportunity.contactId ? queryContactPushInfo(opportunity.contactId) : Promise.resolve(null),
-    ]);
-    const remoteId = opportunity.remoteId ?? await queryOpportunityRemoteId(opportunity.id);
-    return adapter.pushOpportunity(token, { ...opportunity, remoteId }, optionValues, lookupValues, contactInfo?.remoteId ?? null);
-  });
-
-  if (result.success) {
-    await markOpportunitySynced(opportunity.id, result.result);
-    return { remoteId: result.result };
-  }
+  const result = await tryDirectPush((token) => pushStoredOpportunity(token, opportunity));
+  if (result.success) return { remoteId: result.result };
   if (result.error) return { error: result.error };
   return null;
 }
