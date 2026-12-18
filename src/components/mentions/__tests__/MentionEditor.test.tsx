@@ -10,6 +10,7 @@ const directory = vi.hoisted(() => ({
 vi.mock('@/hooks/useColleagues', () => ({ useColleagues: () => directory.current }));
 
 import { MentionEditor } from '@/components/mentions/MentionEditor';
+import { MentionText } from '@/components/mentions/MentionText';
 import { RichTextEditor } from '@/components/ui/rich-text-editor';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
@@ -282,6 +283,14 @@ describe('MentionEditor late colleagues', () => {
       },
     );
 
+    it('tags a name at the start of a later line and after a pill', async () => {
+      const { onChange, arrive } = setup('a\n@Tom Stevens\n@Ann Peeters and @Tomas Baker');
+      await arrive();
+      expect(pillCount()).toBe(3);
+      expect(plainText()).toBe('a\n@Tom Stevens\n@Ann Peeters and @Tomas Baker');
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
     it('is left alone once the user has edited', async () => {
       const { arrive } = setup('x @Tom\nStevens');
       await typeAtEnd('!');
@@ -306,6 +315,70 @@ describe('MentionEditor late colleagues', () => {
     expect(screen.queryByText(/Colleagues load/)).toBeNull();
     await arrive();
     expect(optionNames()).toHaveLength(2);
+  });
+});
+
+describe('MentionEditor rich values with colleagues arriving after mount', () => {
+  const warda = person('w1', 'Warda Ait Hamou');
+  const everyone = () => [ann, tom, tomas, warda];
+  const mountLate = async (value: string, onChange = vi.fn()) => {
+    setColleagues([], true);
+    const ui = () => <MentionEditor mode="rich" value={value} onChange={onChange} />;
+    const { rerender } = render(ui());
+    await act(async () => {
+      setColleagues(everyone());
+      rerender(ui());
+    });
+    return onChange;
+  };
+  const mountUpFront = async (value: string) => {
+    setColleagues(everyone());
+    render(<MentionEditor mode="rich" value={value} onChange={vi.fn()} />);
+    await act(async () => {});
+  };
+
+  it.each([
+    ['a later paragraph', '<p>a</p><p>@Tom Stevens x</p>'],
+    ['after a line break', '<p>a<br>@Tom Stevens x</p>'],
+    ['a later list item', '<ul><li><p>a</p></li><li><p>@Tom Stevens</p></li></ul>'],
+  ])('tags a name in %s', async (_name, value) => {
+    const onChange = await mountLate(value);
+    expect(pillCount()).toBe(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('gives the same result as colleagues up front for a name inside formatting', async () => {
+    const value = '<p>x<strong>@Tom Stevens</strong></p>';
+    await mountLate(value);
+    const late = editor().getHTML();
+    cleanup();
+    await mountUpFront(value);
+    expect(late).toBe(editor().getHTML());
+    expect(pillCount()).toBe(1);
+  });
+
+  it.each([
+    ['a name in the first paragraph', '<p>@Tom Stevens</p>'],
+    ['a later paragraph', '<p>a</p><p>@Tom Stevens x</p>'],
+    ['after a line break', '<p>a<br>@Tom Stevens x</p>'],
+    ['a later list item', '<ul><li><p>a</p></li><li><p>@Tom Stevens</p></li></ul>'],
+    ['a multi-part name at the start of a later paragraph', '<p>a</p><p>@Warda Ait Hamou</p>'],
+    ['a name with &nbsp;', '<p>hi @Tom&nbsp;Stevens</p>'],
+    ['a name split by a line break', '<p>hi @Tom<br>Stevens</p>'],
+    ['a name split by a paragraph', '<p>hi @Tom</p><p>Stevens</p>'],
+    ['a name split by formatting', '<p>hi @Tom <strong>Stevens</strong></p>'],
+    // the editor allows only text in a code block, so MentionText may differ there
+    ['a code block', '<pre><code>@Tom Stevens</code></pre>'],
+  ])('late, up front and read-only agree for %s', async (name, value) => {
+    await mountLate(value);
+    const late = pillCount();
+    cleanup();
+    await mountUpFront(value);
+    const upFront = pillCount();
+    cleanup();
+    const readOnly = render(<MentionText mode="rich" text={value} />).container.querySelectorAll('[role="img"]').length;
+    expect(late).toBe(upFront);
+    if (name !== 'a code block') expect(late).toBe(readOnly);
   });
 });
 

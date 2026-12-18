@@ -79,39 +79,51 @@ export function closeSuggestion({ view }: Editor) {
   view.dispatch(view.state.tr.setMeta(suggestionKey, { exit: true }));
 }
 
+interface Chunk {
+  text: string;
+  /** Where each stretch of `text` lives in the document: one character per document position. */
+  parts: { start: number; pos: number; length: number }[];
+}
+
 /**
  * Turns names in the document into pills: no update event, no undo step, caret stays put.
- * Plain text may wrap a name over a paragraph break; rich text never joins paragraphs.
+ * Rich text is matched per text node, like the saved html and the read-only view. Plain text
+ * is one chunk, so a name may wrap over a paragraph break.
  */
 export function pillifyNames(editor: Editor, colleagues: MentionColleague[], mode: 'plain' | 'rich') {
   const { tr, doc, schema } = editor.state;
   const mention = schema.nodes[Mention.name];
-  // Every inline leaf is one character, so an offset in the joined text is a position in the document.
-  const blocks: { start: number; pos: number; length: number }[] = [];
-  let joined = '';
-  doc.descendants((node, pos) => {
-    if (!node.isTextblock) return;
-    if (node.type.contentMatch.matchType(mention)) {
+  const chunks: Chunk[] = [];
+  const plain: Chunk = { text: '', parts: [] };
+  doc.descendants((node, pos, parent) => {
+    if (mode === 'rich' && node.isText && node.text && parent?.type.contentMatch.matchType(mention)) {
+      chunks.push({ text: node.text, parts: [{ start: 0, pos, length: node.text.length }] });
+    } else if (mode === 'plain' && node.isTextblock && node.type.contentMatch.matchType(mention)) {
+      // a pill counts as one character, like in the document
       const text = node.textBetween(0, node.content.size, undefined, '\uFFFC');
-      blocks.push({ start: joined.length, pos: pos + 1, length: text.length });
-      joined += text + (mode === 'plain' ? '\n' : '\u0000');
+      plain.parts.push({ start: plain.text.length, pos: pos + 1, length: text.length });
+      plain.text += `${text}\n`;
+      return false;
     }
-    return false;
   });
-  const position = (offset: number, atEnd: boolean) => {
-    const block = blocks.find((b) => (atEnd ? offset > b.start : offset >= b.start) && offset <= b.start + b.length);
-    return block ? block.pos + offset - block.start : null;
-  };
+  if (mode === 'plain') chunks.push(plain);
+
   const found: { from: number; to: number; id: string; name: string }[] = [];
-  let offset = 0;
-  for (const segment of splitMentions(joined, colleagues)) {
-    const length = segment.kind === 'text' ? segment.text.length : segment.matched.length;
-    if (segment.kind === 'mention') {
-      const from = position(offset, false);
-      const to = position(offset + length, true);
-      if (from !== null && to !== null) found.push({ from, to, id: segment.colleague.id, name: segment.colleague.name });
+  for (const { text, parts } of chunks) {
+    const position = (offset: number, atEnd: boolean) => {
+      const part = parts.find((p) => (atEnd ? offset > p.start : offset >= p.start) && offset <= p.start + p.length);
+      return part ? part.pos + offset - part.start : null;
+    };
+    let offset = 0;
+    for (const segment of splitMentions(text, colleagues)) {
+      const length = segment.kind === 'text' ? segment.text.length : segment.matched.length;
+      if (segment.kind === 'mention') {
+        const from = position(offset, false);
+        const to = position(offset + length, true);
+        if (from !== null && to !== null) found.push({ from, to, id: segment.colleague.id, name: segment.colleague.name });
+      }
+      offset += length;
     }
-    offset += length;
   }
   // last first, so earlier positions stay valid
   for (const { from, to, id, name } of found.reverse()) {
