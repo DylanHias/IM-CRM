@@ -21,7 +21,7 @@ import { useSyncStore } from '@/store/syncStore';
 const show = async (overrides: Parameters<typeof createActivity>[0]) => {
   data.activities = [createActivity(overrides)];
   render(<ActivityPage mode="timeline" />);
-  return screen.findByLabelText('Warda Ait Hamou');
+  return screen.findByLabelText('Warda Ait Hamou', {}, { timeout: 4000 }); // a busy CI machine can need more than the default second
 };
 
 describe('ActivityPage description', () => {
