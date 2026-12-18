@@ -6,7 +6,7 @@ import type {
 import { v4 as uuidv4 } from 'uuid';
 import { formatDisplayName } from '@/lib/utils/nameUtils';
 import { EMPTY_OPP_EXTRA_FIELDS, getStatusReasonCode as getStatusReasonCodeForPush } from '@/lib/opportunityRules';
-import { onlyChanges } from '@/lib/sync/onlyChanges';
+import { NotAppliedError, onlyChanges, pushError } from '@/lib/sync/onlyChanges';
 import { OPTION_SET_FIELDS, type OptionSetFieldKey } from '@/lib/sync/optionSetConfig';
 import type { LookupTableItem, LookupTableKey } from '@/types/lookupTable';
 import { mockCustomers } from '@/lib/mock/customers';
@@ -42,14 +42,14 @@ export interface OpportunityLookupValues {
   currencyId: string | null;
 }
 
-/** The last synced version of a record: an update sends only what differs from it. */
-export interface ActivityBase {
+/** A version of a record that Dynamics may hold: an update sends only what differs from one of them. */
+export interface ActivityVersion {
   activity: Activity;
   contactPhone: string | null;
   contactRemoteId: string | null;
 }
 
-export interface OpportunityBase {
+export interface OpportunityVersion {
   opportunity: Opportunity;
   optionValues: OpportunityOptionValues;
   lookupValues: OpportunityLookupValues;
@@ -70,15 +70,15 @@ export interface ID365Adapter {
   fetchTasks(token: string, customerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<FollowUp[]>;
   fetchOptionSets(token: string): Promise<OptionSetData[]>;
   whoAmI(token: string): Promise<string>;
-  pushActivity(token: string, activity: Activity, callerD365Id?: string, contactPhone?: string | null, contactRemoteId?: string | null, base?: ActivityBase | null): Promise<string>;
-  pushFollowUp(token: string, followUp: FollowUp, base?: FollowUp | null): Promise<string>;
+  pushActivity(token: string, activity: Activity, callerD365Id?: string, contactPhone?: string | null, contactRemoteId?: string | null, versions?: ActivityVersion[]): Promise<string>;
+  pushFollowUp(token: string, followUp: FollowUp, versions?: FollowUp[]): Promise<string>;
   deleteActivity(token: string, remoteId: string, type: string): Promise<void>;
   deleteFollowUp(token: string, remoteId: string): Promise<void>;
   fetchOpportunities(token: string, customerIds: Set<string>, ownerIds: Set<string>, lastSync?: string, fetchAgain?: string[]): Promise<Opportunity[]>;
-  pushOpportunity(token: string, opportunity: Opportunity, optionValues: OpportunityOptionValues, lookupValues: OpportunityLookupValues, contactRemoteId?: string | null, base?: OpportunityBase | null): Promise<string>;
+  pushOpportunity(token: string, opportunity: Opportunity, optionValues: OpportunityOptionValues, lookupValues: OpportunityLookupValues, contactRemoteId?: string | null, versions?: OpportunityVersion[]): Promise<string>;
   deleteOpportunity(token: string, remoteId: string): Promise<void>;
   fetchLookupTables(token: string): Promise<LookupTableFetchResult[]>;
-  pushContact(token: string, contact: Contact, base?: Contact | null): Promise<string>;
+  pushContact(token: string, contact: Contact, versions?: Contact[]): Promise<string>;
   deleteContact(token: string, remoteId: string): Promise<void>;
   setPrimaryContact(token: string, accountId: string, contactRemoteId: string): Promise<void>;
   pushAccountCloudOwners(token: string, accountId: string, owners: AccountCloudOwners): Promise<void>;
@@ -480,6 +480,10 @@ function mapD365OpportunityToOpportunity(r: D365Opportunity, now: string): Oppor
   };
 }
 
+/** Without a limit one request that never gets an answer would hold up every later push of the same record. */
+const PUSH_TIMEOUT_MS = 2 * 60_000;
+const pushFetch = (url: string, init: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(PUSH_TIMEOUT_MS) });
+
 /** Limits a fetch to what changed since the last sync, plus the records asked for by id. */
 function changedSince(lastSync: string | undefined, idField: string, fetchAgain: string[] = []): string {
   if (!lastSync) return '';
@@ -506,7 +510,7 @@ class RealD365Adapter implements ID365Adapter {
         `${this.baseUrl}/api/data/v9.2/EntityDefinitions(LogicalName='${entityLogicalName}')` +
         `/ManyToOneRelationships?$filter=ReferencingAttribute eq '${attributeLogicalName}'` +
         `&$select=ReferencingEntityNavigationPropertyName`;
-      const res = await fetch(url, {
+      const res = await pushFetch(url, {
         headers: {
           Authorization: `Bearer ${token}`,
           'OData-MaxVersion': '4.0',
@@ -741,7 +745,7 @@ class RealD365Adapter implements ID365Adapter {
   }
 
   /**
-   * Creates a record, or updates it with `changes`; returns its id. Without `If-Match` Dynamics creates a missing record
+   * Creates a record, or updates it with `changes`. Without `If-Match` Dynamics creates a missing record
    * from an update, and from the changes alone that would be a half-empty one. So when it is gone, all of it is sent.
    */
   private async writeRecord(
@@ -751,10 +755,10 @@ class RealD365Adapter implements ID365Adapter {
     remoteId: string | null,
     body: Record<string, unknown>,
     changes: Record<string, unknown> | null,
-  ): Promise<string> {
-    if (remoteId && changes && Object.keys(changes).length === 0) return remoteId;
+  ): Promise<{ id: string; recreated: boolean }> {
+    if (remoteId && changes && Object.keys(changes).length === 0) return { id: remoteId, recreated: false };
     const write = (content: Record<string, unknown>, headers?: Record<string, string>) =>
-      fetch(`${this.baseUrl}/api/data/v9.2/${entitySet}${remoteId ? `(${remoteId})` : ''}`, {
+      pushFetch(`${this.baseUrl}/api/data/v9.2/${entitySet}${remoteId ? `(${remoteId})` : ''}`, {
         method: remoteId ? 'PATCH' : 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -768,12 +772,13 @@ class RealD365Adapter implements ID365Adapter {
       });
 
     let res = await (changes ? write(changes, { 'If-Match': '*' }) : write(body));
-    if (changes && res.status === 404) res = await write(body);
+    const recreated = !!changes && res.status === 404;
+    if (recreated) res = await write(body);
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`D365 push ${label} failed ${res.status}: ${text}`);
+      throw pushError(res.status, `D365 push ${label} failed ${res.status}: ${text}`);
     }
-    return remoteId ?? parseEntityIdHeader(res.headers.get('OData-EntityId'));
+    return { id: remoteId ?? parseEntityIdHeader(res.headers.get('OData-EntityId')), recreated };
   }
 
   async pushActivity(
@@ -782,13 +787,13 @@ class RealD365Adapter implements ID365Adapter {
     callerD365Id?: string,
     contactPhone?: string | null,
     contactRemoteId?: string | null,
-    base?: ActivityBase | null,
+    versions: ActivityVersion[] = [],
   ): Promise<string> {
     const accountBind = `/accounts(${activity.customerId})`;
 
     // Activities reference contacts by D365 GUID (remoteId), not local UUID
     if (activity.contactId && !contactRemoteId) {
-      throw new Error(`Contact ${activity.contactId} not yet synced to D365`);
+      throw new NotAppliedError(`Contact ${activity.contactId} not yet synced to D365`);
     }
 
     // Resolve custom lookup nav property names (cached after first call)
@@ -801,7 +806,7 @@ class RealD365Adapter implements ID365Adapter {
     ]);
 
     const entitySet = `${entityLogical}s`;
-    if (!isAnnotation && !callerD365Id) throw new Error(`D365 push activity: callerD365Id required for ${entityLogical === 'phonecall' ? 'call' : 'appointment'}`);
+    if (!isAnnotation && !callerD365Id) throw new NotAppliedError(`D365 push activity: callerD365Id required for ${entityLogical === 'phonecall' ? 'call' : 'appointment'}`);
 
     const buildBody = (a: Activity, phone?: string | null, contactId?: string | null): Record<string, unknown> => {
       const customerBind = `/accounts(${a.customerId})`;
@@ -850,20 +855,24 @@ class RealD365Adapter implements ID365Adapter {
     };
 
     // A change between call, note and appointment addresses another table, where none of it is known yet.
-    const known = base && entityLogicalOf(base.activity.type) === entityLogical ? base : null;
+    const sameTable = (v: ActivityVersion) => entityLogicalOf(v.activity.type) === entityLogical;
+    const known = versions.length > 0 && sameTable(versions[0]) ? versions.filter(sameTable) : [];
     const body = buildBody(activity, contactPhone, contactRemoteId);
-    const changes = known && onlyChanges(body, buildBody(known.activity, known.contactPhone, known.contactRemoteId));
-    const sendStatus = !isAnnotation && activity.activityStatus !== 'open' && activity.activityStatus !== known?.activity.activityStatus;
+    const changes = known.length > 0
+      ? onlyChanges(body, known.map((v) => buildBody(v.activity, v.contactPhone, v.contactRemoteId)))
+      : null;
+    const closed = !isAnnotation && activity.activityStatus !== 'open';
+    const sendStatus = closed && (known.length === 0 || known.some((v) => v.activity.activityStatus !== activity.activityStatus));
     // Dynamics views hide activities without this account, so every update carries it.
     if (changes && accountNav && (sendStatus || Object.keys(changes).length > 0)) changes[`${accountNav}@odata.bind`] = accountBind;
 
-    const resolvedId = await this.writeRecord(token, entitySet, 'activity', activity.remoteId, body, changes);
+    const { id: resolvedId, recreated } = await this.writeRecord(token, entitySet, 'activity', activity.remoteId, body, changes);
 
     // D365 won't accept statecode/statuscode in the main body — set state via separate PATCH
     // Skip if open — D365 creates records as Open by default
-    if (sendStatus) {
+    if (sendStatus || (recreated && closed)) {
       const stateBody = activityStatusToD365State(activity.activityStatus, activity.type);
-      const closeRes = await fetch(
+      const closeRes = await pushFetch(
         `${this.baseUrl}/api/data/v9.2/${entitySet}(${resolvedId})`,
         {
           method: 'PATCH',
@@ -884,7 +893,7 @@ class RealD365Adapter implements ID365Adapter {
     return resolvedId;
   }
 
-  async pushFollowUp(token: string, followUp: FollowUp, base?: FollowUp | null): Promise<string> {
+  async pushFollowUp(token: string, followUp: FollowUp, versions: FollowUp[] = []): Promise<string> {
     const isUpdate = !!followUp.remoteId;
     const accountBind = `/accounts(${followUp.customerId})`;
 
@@ -899,21 +908,21 @@ class RealD365Adapter implements ID365Adapter {
       ...(accountNav && { [`${accountNav}@odata.bind`]: `/accounts(${f.customerId})` }),
     });
     const body = buildBody(followUp);
-    const changes = base ? onlyChanges(body, buildBody(base)) : null;
-    const sendStatus = base ? followUp.completed !== base.completed : followUp.completed || isUpdate;
+    const changes = versions.length > 0 ? onlyChanges(body, versions.map(buildBody)) : null;
+    const sendStatus = versions.length > 0 ? versions.some((v) => v.completed !== followUp.completed) : followUp.completed || isUpdate;
     // Dynamics views hide tasks without this account, so every update carries it.
     if (changes && accountNav && (sendStatus || Object.keys(changes).length > 0)) changes[`${accountNav}@odata.bind`] = accountBind;
 
-    const resolvedId = await this.writeRecord(token, 'tasks', 'follow-up', followUp.remoteId, body, changes);
+    const { id: resolvedId, recreated } = await this.writeRecord(token, 'tasks', 'follow-up', followUp.remoteId, body, changes);
 
     // D365 won't accept statecode/statuscode in the main body — set state via separate PATCH
     // Task states: 0=Open/statuscode 3, 1=Completed/statuscode 5
     const currentlyCompleted = followUp.completed;
-    if (sendStatus) {
+    if (sendStatus || (recreated && currentlyCompleted)) {
       const stateBody = currentlyCompleted
         ? { statecode: 1, statuscode: 5 }
         : { statecode: 0, statuscode: 3 };
-      const stateRes = await fetch(
+      const stateRes = await pushFetch(
         `${this.baseUrl}/api/data/v9.2/tasks(${resolvedId})`,
         {
           method: 'PATCH',
@@ -951,7 +960,7 @@ class RealD365Adapter implements ID365Adapter {
       '_im360_servicename1_value', '_im360_country_value', '_transactioncurrencyid_value',
       '_im360_secondaryowner_value',
     ].join(',');
-    const res = await fetch(`${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})?$select=${select}`, {
+    const res = await pushFetch(`${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})?$select=${select}`, {
       headers: {
         Authorization: `Bearer ${token}`,
         'OData-MaxVersion': '4.0',
@@ -961,7 +970,7 @@ class RealD365Adapter implements ID365Adapter {
       },
     });
     if (!res.ok) {
-      throw new Error(`D365 read opportunity failed ${res.status}: ${await res.text()}`);
+      throw new NotAppliedError(`D365 read opportunity failed ${res.status}: ${await res.text()}`);
     }
     const current = (await res.json()) as D365Opportunity;
 
@@ -1007,12 +1016,12 @@ class RealD365Adapter implements ID365Adapter {
     optionValues: OpportunityOptionValues,
     lookupValues: OpportunityLookupValues,
     contactRemoteId?: string | null,
-    base?: OpportunityBase | null,
+    versions: OpportunityVersion[] = [],
   ): Promise<string> {
     const isUpdate = !!opportunity.remoteId;
 
     if (opportunity.contactId && !contactRemoteId) {
-      throw new Error(`Contact ${opportunity.contactId} not yet synced to D365`);
+      throw new NotAppliedError(`Contact ${opportunity.contactId} not yet synced to D365`);
     }
 
     const buildBody = (o: Opportunity, options: OpportunityOptionValues, lookups: OpportunityLookupValues, contactId?: string | null): Record<string, unknown> => {
@@ -1082,10 +1091,10 @@ class RealD365Adapter implements ID365Adapter {
     };
 
     const vendorIds = lookupValues.primaryVendorIds;
-    let body = buildBody(opportunity, optionValues, lookupValues, contactRemoteId);
-    if (base) {
-      body = onlyChanges(body, buildBody(base.opportunity, base.optionValues, base.lookupValues, base.contactRemoteId));
-    }
+    const body = onlyChanges(
+      buildBody(opportunity, optionValues, lookupValues, contactRemoteId),
+      versions.map((v) => buildBody(v.opportunity, v.optionValues, v.lookupValues, v.contactRemoteId)),
+    );
 
     if (isUpdate && Object.keys(body).length > 0) await this.dropUnchangedOpportunityFields(token, opportunity, body);
     const sentFields = Object.keys(body);
@@ -1096,7 +1105,7 @@ class RealD365Adapter implements ID365Adapter {
 
     let resolvedId = opportunity.remoteId ?? '';
     if (sentFields.length > 0) {
-      const write = () => fetch(endpoint, {
+      const write = () => pushFetch(endpoint, {
         method: isUpdate ? 'PATCH' : 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -1127,7 +1136,7 @@ class RealD365Adapter implements ID365Adapter {
 
       if (!res.ok) {
         const tried = vendorsTried > 1 ? ` [vendors tried: ${vendorsTried}]` : '';
-        throw new Error(`D365 push opportunity failed ${res.status}: ${errorText} [sent: ${sentFields.join(', ')}]${tried}`);
+        throw pushError(res.status, `D365 push opportunity failed ${res.status}: ${errorText} [sent: ${sentFields.join(', ')}]${tried}`);
       }
       if (!isUpdate) resolvedId = parseEntityIdHeader(res.headers.get('OData-EntityId'));
     }
@@ -1148,10 +1157,10 @@ class RealD365Adapter implements ID365Adapter {
       return { Status: statusReason ?? (o.status === 'Won' ? 3 : 4), OpportunityClose: opportunityClose };
     };
     const closing = closeRequest(opportunity);
-    if (opportunity.status !== 'Open' && (!base || Object.keys(onlyChanges(closing, closeRequest(base.opportunity))).length > 0)) {
+    if (opportunity.status !== 'Open' && Object.keys(onlyChanges(closing, versions.map((v) => closeRequest(v.opportunity)))).length > 0) {
       const action = opportunity.status === 'Won' ? 'WinOpportunity' : 'LoseOpportunity';
 
-      const actionRes = await fetch(`${this.baseUrl}/api/data/v9.2/${action}`, {
+      const actionRes = await pushFetch(`${this.baseUrl}/api/data/v9.2/${action}`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -1239,10 +1248,10 @@ class RealD365Adapter implements ID365Adapter {
     ];
   }
 
-  async pushContact(token: string, contact: Contact, base?: Contact | null): Promise<string> {
+  async pushContact(token: string, contact: Contact, versions: Contact[] = []): Promise<string> {
     const body = this.buildContactBody(contact);
-    const changes = base ? onlyChanges(body, this.buildContactBody(base)) : null;
-    return this.writeRecord(token, 'contacts', 'contact', contact.remoteId, body, changes);
+    const changes = versions.length > 0 ? onlyChanges(body, versions.map((v) => this.buildContactBody(v))) : null;
+    return (await this.writeRecord(token, 'contacts', 'contact', contact.remoteId, body, changes)).id;
   }
 
   private buildContactBody(contact: Contact): Record<string, unknown> {

@@ -218,12 +218,6 @@ export async function deleteOpportunity(id: string): Promise<{ remoteId: string 
   return null;
 }
 
-export async function queryOpportunityRemoteId(id: string): Promise<string | null> {
-  const db = await getDb();
-  const rows = await db.select<{ remote_id: string | null }[]>(`SELECT remote_id FROM opportunities WHERE id=$1`, [id]);
-  return rows[0]?.remote_id ?? null;
-}
-
 /** Includes opportunities whose last push failed, so they are retried instead of staying local forever. */
 export async function queryPendingOpportunities(): Promise<Opportunity[]> {
   const db = await getDb();

@@ -379,6 +379,137 @@ describe.each([meeting, task, person])('a $kind that is gone from Dynamics', (s)
   });
 });
 
+const loseAnswers = () =>
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const response = await fakeHttp(url, init);
+    if (init?.method === 'PATCH') throw new TypeError('Failed to fetch');
+    return response;
+  });
+const answerAgain = () => vi.stubGlobal('fetch', fakeHttp);
+
+describe.each(scenarios)('a changed $kind whose push was not confirmed', (s) => {
+  const { table, mine, theirs } = s;
+  const values = () => [row(table)[mine.column], server?.record[mine.remote]];
+  const lost = async (time: string, value: string) => {
+    clock(time);
+    await s.edit(value);
+    loseAnswers();
+    await s.push();
+    answerAgain();
+    expect(server?.record[mine.remote]).toBe(value);
+    expect(statusOf(table)).not.toBe('synced');
+    requests = [];
+  };
+
+  it('is put back when the edit is undone before the first answer', async () => {
+    await pulled(s);
+    await s.edit('first');
+    let second: Promise<unknown> = Promise.resolve();
+    duringPush = async () => {
+      duringPush = null;
+      clock('10:11');
+      await s.edit('server');
+      second = s.push(); // not awaited: it has to wait for this one
+    };
+    await s.push();
+    await second;
+    await sync('10:32');
+    expect(values()).toEqual(['server', 'server']);
+    expect(statusOf(table)).toBe('synced');
+  });
+
+  it('is put back when the edit is undone after a lost answer', async () => {
+    await pulled(s);
+    await lost('10:11', 'first');
+    clock('10:20');
+    await s.edit('server');
+    await s.push();
+    await sync('10:32');
+    expect(values()).toEqual(['server', 'server']);
+  });
+
+  it('is put back after several lost answers, a refusal and a restart', async () => {
+    await pulled(s);
+    await lost('10:11', 'first');
+    await lost('10:12', 'second');
+    await initDb();
+    clock('10:13');
+    await s.edit('third');
+    rejects = true;
+    await s.push();
+    rejects = false;
+    clock('10:20');
+    await s.edit('server');
+    await s.push();
+    expect(server?.record[mine.remote]).toBe('server');
+    await sync('10:32');
+    expect(values()).toEqual(['server', 'server']);
+    expect(row(table).synced_base).toBeNull();
+  });
+
+  it('does not store the same attempt again at every sync', async () => {
+    await pulled(s);
+    await s.edit('first');
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') throw new TypeError('Failed to fetch');
+      return fakeHttp(url, init);
+    });
+    await sync('10:32');
+    const stored = row(table).synced_base;
+    expect(stored).toContain('"first"');
+    await sync('11:02');
+    expect(row(table).synced_base).toBe(stored);
+  });
+
+  it('leaves the other fields alone when it is sent again', async () => {
+    await pulled(s);
+    await lost('10:11', 'first');
+    colleague({ [theirs.remote]: 'from colleague' }, '10:15');
+    clock('10:20');
+    await s.edit('second');
+    await s.push();
+    expect(requests.map((r) => r.body)).toEqual([{ [mine.remote]: 'second', ...s.always }]);
+    expect(server?.record[theirs.remote]).toBe('from colleague');
+  });
+
+  it('does not overwrite a colleague with an undone edit that Dynamics refused', async () => {
+    await refused(s);
+    colleague({ [mine.remote]: 'from colleague' }, '10:20');
+    clock('10:40');
+    await s.edit('server');
+    await s.push();
+    expect(requests).toEqual([]);
+    await sync('11:02');
+    expect(values()).toEqual(['from colleague', 'from colleague']);
+  });
+
+  it('is not held up forever by a push that never gets an answer', async () => {
+    await pulled(s);
+    await s.edit('first');
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'PATCH') return fakeHttp(url, init);
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('timed out', 'TimeoutError')));
+      });
+    });
+    const first = s.push();
+    await vi.waitFor(() => expect(row(table).synced_base).toContain('"first"'));
+    clock('10:11');
+    await s.edit('second');
+    const second = s.push();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    answerAgain();
+    timeout.mockRestore();
+    limit.abort();
+    expect((await first) ?? {}).not.toHaveProperty('remoteId');
+    await second;
+    expect(values()).toEqual(['second', 'second']);
+    expect(statusOf(table)).toBe('synced');
+  });
+});
+
 describe('the status of an activity or follow-up', () => {
   const states = () => requests.filter((r) => 'statecode' in r.body).map((r) => r.body.statecode);
 
@@ -415,6 +546,57 @@ describe('the status of an activity or follow-up', () => {
     await editFollowUp({ completed: false, completedAt: null });
     await task.push();
     expect(states()).toEqual([1, 0]);
+  });
+});
+
+describe('a status whose push was not confirmed', () => {
+  const states = () => requests.filter((r) => 'statecode' in r.body).map((r) => r.body.statecode);
+
+  it('is undone when the follow-up is reopened before the answer', async () => {
+    await pulled(task);
+    await completeFollowUp(String(row('follow_ups').id));
+    let second: Promise<unknown> = Promise.resolve();
+    duringPush = async () => {
+      if (!('statecode' in requests[requests.length - 1].body)) return;
+      duringPush = null;
+      clock('10:11');
+      await editFollowUp({ completed: false, completedAt: null });
+      second = task.push();
+    };
+    await task.push();
+    await second;
+    expect(states()).toEqual([1, 0]);
+    await sync('10:32');
+    expect([row('follow_ups').completed, server?.record.statecode]).toEqual([0, 0]);
+  });
+
+  it('is undone when the follow-up is reopened after a lost answer', async () => {
+    await pulled(task);
+    await completeFollowUp(String(row('follow_ups').id));
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const response = await fakeHttp(url, init);
+      if (String(init?.body).includes('statecode')) throw new TypeError('Failed to fetch');
+      return response;
+    });
+    await task.push();
+    answerAgain();
+    expect(server?.record.statecode).toBe(1);
+    clock('10:20');
+    await editFollowUp({ completed: false, completedAt: null });
+    await task.push();
+    expect(server?.record.statecode).toBe(0);
+  });
+
+  it.each([
+    [task, 1, 1],
+    [meeting, 1, 1],
+    [meeting, 2, 2],
+  ])('goes along when a closed record that is gone from Dynamics is sent in full (%#)', async (s, statecode, sent) => {
+    await pulled({ ...s, record: { ...s.record, statecode } });
+    await s.edit('my edit');
+    server = null;
+    await s.push();
+    expect(states()).toEqual([sent]);
   });
 });
 
@@ -484,7 +666,19 @@ describe('opportunities', () => {
 });
 
 it('does not count the digits SQLite drops from a stored number as a change', () => {
-  expect(onlyChanges({ estimatedvalue: 0.1 + 0.2, margin: 5 }, { estimatedvalue: 0.3, margin: 4 })).toEqual({ margin: 5 });
+  expect(onlyChanges({ estimatedvalue: 0.1 + 0.2, margin: 5 }, [{ estimatedvalue: 0.3, margin: 4 }])).toEqual({ margin: 5 });
+});
+
+it('creates a new record once when it is saved twice quickly', async () => {
+  server = null;
+  await insertFollowUp(createFollowUp({ customerId: 'c1', title: 'new' }));
+  const first = task.push();
+  clock('09:01');
+  await editFollowUp({ title: 'newer' });
+  await Promise.all([first, task.push()]);
+  expect(requests.map((r) => r.method).filter((m) => m === 'POST')).toHaveLength(1);
+  expect(server).toMatchObject({ record: { subject: 'newer' } });
+  expect(row('follow_ups')).toMatchObject({ sync_status: 'synced', remote_id: ID });
 });
 
 it('creates a new record with everything', async () => {
@@ -526,6 +720,12 @@ describe('a database of the previous version', () => {
     clock('10:15');
     await s.edit('my second edit');
     expect(row(s.table).synced_base).toBeNull();
+    colleague({ [s.theirs.remote]: 'from colleague' }, '10:16');
+    await s.push();
+    expect(server?.record[s.mine.remote]).toBe('my second edit');
+    // an opportunity leaves out what is empty, and what Dynamics already has
+    expect(Object.keys(requests[0].body).length).toBeGreaterThan(s === deal ? 0 : 3);
+    expect(statusOf(s.table)).toBe('synced');
   });
 
   it('fits the number of arguments the SQLite of the app accepts', () => {

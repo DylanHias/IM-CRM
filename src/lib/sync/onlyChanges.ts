@@ -9,12 +9,26 @@ const comparable = (value: unknown): string | undefined =>
     return v;
   });
 
-/** The entries of a Dynamics request that differ from the request for the last synced version of the record. */
-export function onlyChanges(body: Record<string, unknown>, base: Record<string, unknown>): Record<string, unknown> {
+/**
+ * The entries of a Dynamics request that differ from the request for at least one of `versions`: what Dynamics may
+ * hold now. Without versions nothing is known about that, and all entries are returned.
+ */
+export function onlyChanges(body: Record<string, unknown>, versions: Record<string, unknown>[]): Record<string, unknown> {
+  if (versions.length === 0) return body;
   return Object.fromEntries(
-    Object.entries(body).filter(([key, value]) => {
-      if (value === false && base[key] == null) return false; // the app shows an unset yes/no as "no"
-      return comparable(value) !== comparable(base[key]);
-    }),
+    Object.entries(body).filter(([key, value]) =>
+      versions.some((version) => {
+        if (value === false && version[key] == null) return false; // the app shows an unset yes/no as "no"
+        return comparable(value) !== comparable(version[key]);
+      }),
+    ),
   );
+}
+
+/** The push failed and certainly changed nothing in Dynamics. After any other error that is unknown. */
+export class NotAppliedError extends Error {}
+
+/** The error for a refused request. A server error or timeout can come after the change was made. */
+export function pushError(status: number, message: string): Error {
+  return status >= 400 && status < 500 && status !== 408 ? new NotAppliedError(message) : new Error(message);
 }

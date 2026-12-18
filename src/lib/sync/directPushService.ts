@@ -4,9 +4,10 @@ import { d365Request } from '@/lib/auth/msalConfig';
 import { getD365Adapter } from '@/lib/sync/d365Adapter';
 import { rowToActivity } from '@/lib/db/queries/activities';
 import { rowToFollowUp } from '@/lib/db/queries/followups';
-import { queryOpportunityRemoteId, rowToOpportunity } from '@/lib/db/queries/opportunities';
+import { rowToOpportunity } from '@/lib/db/queries/opportunities';
 import { queryContactPushInfo, rowToContact } from '@/lib/db/queries/contacts';
-import { markRowSynced, queryStoredRow, type SyncedRow } from '@/lib/db/queries/syncedBase';
+import { addAttempt, markRowSynced, possibleVersions, queryStoredRow, removeAttempt, type SyncedRow } from '@/lib/db/queries/syncedBase';
+import { NotAppliedError } from '@/lib/sync/onlyChanges';
 import type { SyncedTable } from '@/lib/db/client';
 import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
 import { queryOptionSetValue } from '@/lib/db/queries/optionSets';
@@ -56,25 +57,44 @@ async function getCallerD365Id(token: string): Promise<string | undefined> {
   }
 }
 
+const lastPush = new Map<string, Promise<unknown>>();
+
+/** Runs the pushes of one record one after the other. A failed one doesn't stop the next, and requests have a time limit. */
+function oneAtATime<T>(key: string, push: () => Promise<T>): Promise<T> {
+  const previous = lastPush.get(key) ?? Promise.resolve();
+  const current = previous.then(push, push);
+  lastPush.set(key, current);
+  const forget = () => {
+    if (lastPush.get(key) === current) lastPush.delete(key);
+  };
+  current.then(forget, forget);
+  return current;
+}
+
 /**
- * Sends a record as it is stored now, and marks it as synced. The caller's copy can predate a later edit, or a
- * background sync that already created the record in D365. `base` is the last synced version, null when unknown.
+ * Sends a record as it is stored now, and marks it as synced. The caller's copy can predate a later edit, or an
+ * earlier push that already created the record in D365. `versions` is what Dynamics may hold, empty when unknown.
  */
-async function pushStored<T extends { id: string }, Row extends SyncedRow>(
+function pushStored<T extends { id: string }, Row extends SyncedRow>(
   table: SyncedTable,
   record: T,
   toEntity: (row: Row) => T,
-  send: (record: T, base: T | null) => Promise<string>,
+  send: (record: T, versions: T[]) => Promise<string>,
 ): Promise<string> {
-  const row = await queryStoredRow<Row>(table, record.id);
-  if (!row) return send(record, null);
-  const current = toEntity(row);
-  let base: T | null = null;
-  if (row.remote_id && row.sync_status === 'synced') base = current; // sent meanwhile: nothing left to send
-  else if (row.remote_id && row.synced_base) base = toEntity(JSON.parse(row.synced_base) as Row);
-  const remoteId = await send(current, base);
-  await markRowSynced(table, row, remoteId);
-  return remoteId;
+  return oneAtATime(`${table}:${record.id}`, async () => {
+    const row = await queryStoredRow<Row>(table, record.id);
+    if (!row) return send(record, []);
+    await addAttempt(table, row);
+    let remoteId: string;
+    try {
+      remoteId = await send(toEntity(row), possibleVersions(row).map(toEntity));
+    } catch (err) {
+      if (err instanceof NotAppliedError) await removeAttempt(table, row);
+      throw err;
+    }
+    await markRowSynced(table, row, remoteId);
+    return remoteId;
+  });
 }
 
 const contactInfoOf = async (record: { contactId: string | null }) => {
@@ -83,23 +103,23 @@ const contactInfoOf = async (record: { contactId: string | null }) => {
 };
 
 export function pushStoredActivity(token: string, activity: Activity, callerD365Id?: string): Promise<string> {
-  return pushStored('activities', activity, (row: ActivityRow) => rowToActivity(row), async (current, base) => {
-    const contact = await contactInfoOf(current);
+  const resolve = async (a: Activity) => ({ activity: a, ...(await contactInfoOf(a)) });
+  return pushStored('activities', activity, (row: ActivityRow) => rowToActivity(row), async (stored, versions) => {
+    const current = await resolve(stored);
     return getD365Adapter().pushActivity(
-      token, current, callerD365Id, contact.contactPhone, contact.contactRemoteId,
-      base && { activity: base, ...(await contactInfoOf(base)) },
+      token, stored, callerD365Id, current.contactPhone, current.contactRemoteId, await Promise.all(versions.map(resolve)),
     );
   });
 }
 
 export function pushStoredFollowUp(token: string, followUp: FollowUp): Promise<string> {
-  return pushStored('follow_ups', followUp, (row: FollowUpRow) => rowToFollowUp(row), (current, base) =>
-    getD365Adapter().pushFollowUp(token, current, base));
+  return pushStored('follow_ups', followUp, (row: FollowUpRow) => rowToFollowUp(row), (stored, versions) =>
+    getD365Adapter().pushFollowUp(token, stored, versions));
 }
 
 export function pushStoredContact(token: string, contact: Contact): Promise<string> {
-  return pushStored('contacts', contact, (row: ContactRow) => rowToContact(row), (current, base) =>
-    getD365Adapter().pushContact(token, current, base));
+  return pushStored('contacts', contact, (row: ContactRow) => rowToContact(row), (stored, versions) =>
+    getD365Adapter().pushContact(token, stored, versions));
 }
 
 export function pushStoredOpportunity(token: string, opportunity: Opportunity): Promise<string> {
@@ -111,12 +131,10 @@ export function pushStoredOpportunity(token: string, opportunity: Opportunity): 
     ]);
     return { opportunity: o, optionValues, lookupValues, contactRemoteId };
   };
-  return pushStored('opportunities', opportunity, (row: OpportunityRow) => rowToOpportunity(row), async (stored, base) => {
-    const remoteId = stored.remoteId ?? await queryOpportunityRemoteId(stored.id);
-    const current = await resolve({ ...stored, remoteId });
+  return pushStored('opportunities', opportunity, (row: OpportunityRow) => rowToOpportunity(row), async (stored, versions) => {
+    const current = await resolve(stored);
     return getD365Adapter().pushOpportunity(
-      token, current.opportunity, current.optionValues, current.lookupValues, current.contactRemoteId,
-      base && await resolve(base),
+      token, stored, current.optionValues, current.lookupValues, current.contactRemoteId, await Promise.all(versions.map(resolve)),
     );
   });
 }

@@ -20,6 +20,43 @@ export async function queryStoredRow<Row extends SyncedRow>(table: SyncedTable, 
   return rows[0] ?? null;
 }
 
+type StoredBase<Row> = Row & { attempts?: Row[] };
+
+function parseBase<Row extends SyncedRow>(row: Row): { base: Row; attempts: Row[] } | null {
+  if (!row.remote_id || row.sync_status === 'synced' || !row.synced_base) return null;
+  const { attempts = [], ...base } = JSON.parse(row.synced_base) as StoredBase<Row>;
+  return { base: base as unknown as Row, attempts };
+}
+
+/**
+ * What Dynamics may hold of this row: the last synced version, and every version sent since without a clear answer.
+ * Empty when that is unknown.
+ */
+export function possibleVersions<Row extends SyncedRow>(row: Row): Row[] {
+  if (row.remote_id && row.sync_status === 'synced') return [row];
+  const stored = parseBase(row);
+  return stored ? [stored.base, ...stored.attempts] : [];
+}
+
+async function setSyncedBase(table: SyncedTable, id: string, syncedBase: string | null): Promise<void> {
+  const db = await getDb();
+  await db.execute(`UPDATE ${table} SET synced_base = $1 WHERE id = $2 AND sync_status != 'synced'`, [syncedBase, id]);
+}
+
+/** Stores `row` as a version Dynamics may hold. Done before it is sent, so that a lost answer or a restart can't lose it. */
+export async function addAttempt<Row extends SyncedRow>(table: SyncedTable, row: Row): Promise<void> {
+  const stored = parseBase(row);
+  // Every edit has its own updated_at: without one this version is already there.
+  if (!stored || stored.attempts.some((a) => a.updated_at === row.updated_at)) return;
+  const attempts = [...stored.attempts, { ...row, synced_base: undefined }];
+  await setSyncedBase(table, row.id, JSON.stringify({ ...stored.base, attempts }));
+}
+
+/** Undoes `addAttempt` after a refusal: Dynamics still holds what it held when `row` was read. */
+export async function removeAttempt(table: SyncedTable, row: SyncedRow): Promise<void> {
+  if (parseBase(row)) await setSyncedBase(table, row.id, row.synced_base ?? null);
+}
+
 /** Marks `sent`, the row as it was read for the push, as synced, unless it was edited while on its way. */
 export async function markRowSynced(table: SyncedTable, sent: SyncedRow, remoteId: string): Promise<void> {
   const db = await getDb();
