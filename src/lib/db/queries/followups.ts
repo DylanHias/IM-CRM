@@ -56,10 +56,17 @@ export async function queryFollowUpsByCustomer(customerId: string): Promise<Foll
   return rows.map(rowToFollowUp);
 }
 
+export async function queryFollowUpRemoteId(id: string): Promise<string | null> {
+  const db = await getDb();
+  const rows = await db.select<{ remote_id: string | null }[]>(`SELECT remote_id FROM follow_ups WHERE id=$1`, [id]);
+  return rows[0]?.remote_id ?? null;
+}
+
+/** Includes follow-ups whose last push failed, so they are retried instead of staying local forever. */
 export async function queryPendingFollowUps(): Promise<FollowUp[]> {
   const db = await getDb();
   const rows = await db.select<FollowUpRow[]>(
-    `SELECT * FROM follow_ups WHERE sync_status = 'pending' ORDER BY created_at`
+    `SELECT * FROM follow_ups WHERE sync_status IN ('pending', 'error') ORDER BY created_at`
   );
   return rows.map(rowToFollowUp);
 }
@@ -79,7 +86,7 @@ export async function queryPendingFollowUpsForSync(): Promise<PendingFollowUpSyn
     `SELECT f.id, f.customer_id as customerId, COALESCE(c.name, f.customer_id) as customerName,
             f.title, f.due_date as dueDate, f.created_at as createdAt
      FROM follow_ups f LEFT JOIN customers c ON c.id = f.customer_id
-     WHERE f.sync_status = 'pending' ORDER BY f.created_at ASC`
+     WHERE f.sync_status IN ('pending', 'error') ORDER BY f.created_at ASC`
   );
 }
 
@@ -413,7 +420,7 @@ export async function queryDueTodayFollowUps(userId?: string, altUserId?: string
 export async function countPendingFollowUps(): Promise<number> {
   const db = await getDb();
   const rows = await db.select<{ count: number }[]>(
-    `SELECT COUNT(*) as count FROM follow_ups WHERE sync_status = 'pending'`
+    `SELECT COUNT(*) as count FROM follow_ups WHERE sync_status IN ('pending', 'error')`
   );
   return rows[0]?.count ?? 0;
 }

@@ -13,10 +13,11 @@ import { useAuthStore } from '@/store/authStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { bulkUpsertCustomers, bulkUpdateCustomerArrByBcn, clearStaleCustomerArr, recomputeLastActivityDates, recomputeCloudCustomerStatus, recomputeCustomerHealthScores, queryAllCustomerIds } from '@/lib/db/queries/customers';
 import { bulkUpsertContacts, queryAllContactIds, queryContactPushInfo, queryPendingContacts, markContactSynced, markContactSyncError, preloadContactState } from '@/lib/db/queries/contacts';
-import { queryPendingActivities, markActivitySynced, markActivitySyncError, preloadActivityState, bulkUpsertActivities } from '@/lib/db/queries/activities';
-import { queryPendingFollowUps, markFollowUpSynced, markFollowUpSyncError, preloadFollowUpState, bulkUpsertFollowUps } from '@/lib/db/queries/followups';
+import { queryPendingActivities, queryActivityRemoteId, markActivitySynced, markActivitySyncError, preloadActivityState, bulkUpsertActivities } from '@/lib/db/queries/activities';
+import { queryPendingFollowUps, queryFollowUpRemoteId, markFollowUpSynced, markFollowUpSyncError, preloadFollowUpState, bulkUpsertFollowUps } from '@/lib/db/queries/followups';
 import {
   queryPendingOpportunities,
+  queryOpportunityRemoteId,
   markOpportunitySynced,
   markOpportunitySyncError,
   preloadOpportunityState,
@@ -466,7 +467,9 @@ async function pushPendingContacts(token: string): Promise<void> {
 
   for (const contact of pending) {
     try {
-      const remoteId = await adapter.pushContact(token, contact);
+      // Here and below: the user may have saved and sent this record since the queue was read.
+      const knownId = contact.remoteId ?? (await queryContactPushInfo(contact.id))?.remoteId ?? null;
+      const remoteId = await adapter.pushContact(token, { ...contact, remoteId: knownId });
       await markContactSynced(contact.id, remoteId);
       pushed++;
     } catch (err) {
@@ -507,7 +510,8 @@ async function pushPendingActivities(token: string, callerD365Id?: string): Prom
   for (const activity of pending) {
     try {
       const contactInfo = activity.contactId ? await queryContactPushInfo(activity.contactId) : null;
-      const remoteId = await adapter.pushActivity(token, activity, callerD365Id, contactInfo?.phone ?? null, contactInfo?.remoteId ?? null);
+      const knownId = activity.remoteId ?? await queryActivityRemoteId(activity.id);
+      const remoteId = await adapter.pushActivity(token, { ...activity, remoteId: knownId }, callerD365Id, contactInfo?.phone ?? null, contactInfo?.remoteId ?? null);
       await markActivitySynced(activity.id, remoteId);
       pushed++;
     } catch (err) {
@@ -541,7 +545,8 @@ async function pushPendingFollowUps(token: string): Promise<void> {
   const adapter = getD365Adapter();
   for (const followUp of pending) {
     try {
-      const remoteId = await adapter.pushFollowUp(token, followUp);
+      const knownId = followUp.remoteId ?? await queryFollowUpRemoteId(followUp.id);
+      const remoteId = await adapter.pushFollowUp(token, { ...followUp, remoteId: knownId });
       await markFollowUpSynced(followUp.id, remoteId);
       pushed++;
     } catch (err) {
@@ -580,7 +585,8 @@ async function pushPendingOpportunities(token: string): Promise<void> {
         resolveOpportunityLookupValues(opportunity),
         opportunity.contactId ? queryContactPushInfo(opportunity.contactId) : Promise.resolve(null),
       ]);
-      const remoteId = await adapter.pushOpportunity(token, opportunity, optionValues, lookupValues, contactInfo?.remoteId ?? null);
+      const knownId = opportunity.remoteId ?? await queryOpportunityRemoteId(opportunity.id);
+      const remoteId = await adapter.pushOpportunity(token, { ...opportunity, remoteId: knownId }, optionValues, lookupValues, contactInfo?.remoteId ?? null);
       await markOpportunitySynced(opportunity.id, remoteId);
       pushed++;
     } catch (err) {

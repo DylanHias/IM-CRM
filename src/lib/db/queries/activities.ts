@@ -42,10 +42,17 @@ export async function queryActivitiesByCustomer(customerId: string): Promise<Act
   return rows.map(rowToActivity);
 }
 
+export async function queryActivityRemoteId(id: string): Promise<string | null> {
+  const db = await getDb();
+  const rows = await db.select<{ remote_id: string | null }[]>(`SELECT remote_id FROM activities WHERE id=$1`, [id]);
+  return rows[0]?.remote_id ?? null;
+}
+
+/** Includes activities whose last push failed, so they are retried instead of staying local forever. */
 export async function queryPendingActivities(): Promise<Activity[]> {
   const db = await getDb();
   const rows = await db.select<ActivityRow[]>(
-    `SELECT * FROM activities WHERE sync_status = 'pending' ORDER BY created_at`
+    `SELECT * FROM activities WHERE sync_status IN ('pending', 'error') ORDER BY created_at`
   );
   return rows.map(rowToActivity);
 }
@@ -66,7 +73,7 @@ export async function queryPendingActivitiesForSync(): Promise<PendingActivitySy
     `SELECT a.id, a.customer_id as customerId, COALESCE(c.name, a.customer_id) as customerName,
             a.type, a.subject, a.occurred_at as occurredAt, a.created_at as createdAt
      FROM activities a LEFT JOIN customers c ON c.id = a.customer_id
-     WHERE a.sync_status = 'pending' ORDER BY a.created_at ASC`
+     WHERE a.sync_status IN ('pending', 'error') ORDER BY a.created_at ASC`
   );
 }
 
@@ -369,7 +376,7 @@ export async function queryMyActivityCountSince(userId: string, altUserId: strin
 export async function countPendingActivities(): Promise<number> {
   const db = await getDb();
   const rows = await db.select<{ count: number }[]>(
-    `SELECT COUNT(*) as count FROM activities WHERE sync_status = 'pending'`
+    `SELECT COUNT(*) as count FROM activities WHERE sync_status IN ('pending', 'error')`
   );
   return rows[0]?.count ?? 0;
 }

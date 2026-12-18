@@ -1,6 +1,6 @@
 [package]
 name = "crm-mvp"
-version = "2.49.9"
+version = "2.49.10"
 edition = "2021"
 
 [lib]

@@ -30,8 +30,10 @@ interface FakeDynamics {
   deleteStatus: number;
   /** Runs once the records of `kind` are read but not yet delivered, as in a slow fetch. */
   duringFetch: { kind: Kind; run: () => void } | null;
+  /** Runs while a record is being sent. */
+  duringPush: ((id: string) => void) | null;
 }
-const healthy: FakeDynamics = { records: [], rejectsPush: false, failsFetch: false, deleteStatus: 204, duringFetch: null };
+const healthy: FakeDynamics = { records: [], rejectsPush: false, failsFetch: false, deleteStatus: 204, duringFetch: null, duringPush: null };
 const dynamics: FakeDynamics = { ...healthy };
 const notify = vi.fn();
 
@@ -74,6 +76,7 @@ vi.mock('@/lib/sync/d365Adapter', async (original) => {
     (await pull('activity', since)).filter((r) => 'type' in r && types.includes(r.type));
   const push = (kind: Kind) => async (_token: string, record: Entity) => {
     if (dynamics.rejectsPush) throw new Error('400');
+    dynamics.duringPush?.(record.id);
     const stored = { kind, record: { ...record, updatedAt: new Date().toISOString() } };
     dynamics.records = [...dynamics.records.filter((r) => r.record.remoteId !== record.remoteId), stored];
     return record.remoteId;
@@ -112,7 +115,7 @@ import { getAppSetting, getLastSyncTimes, setAppSetting } from '@/lib/db/queries
 import { updateFollowUp, upsertPulledFollowUp } from '@/lib/db/queries/followups';
 import { updateOpportunity, upsertPulledOpportunity } from '@/lib/db/queries/opportunities';
 import { directPushActivity, directPushContact, directPushFollowUp, directPushOpportunity } from '@/lib/sync/directPushService';
-import { resetSyncWatermark, runFullSync } from '@/lib/sync/syncService';
+import { pushPendingChanges, resetSyncWatermark, runFullSync } from '@/lib/sync/syncService';
 import { useSyncStore } from '@/store/syncStore';
 
 const fetchFromDynamics = async (url: string) => {
@@ -132,12 +135,10 @@ interface Scenario {
   deleteType: string;
   column: string;
   make: (value: string, updatedAt: string) => Entity;
-  /** What the edit form does: store the edit, then push it straight away. */
-  save: (id: string, value: string) => Promise<void>;
-  push: (id: string, value: string) => Promise<unknown>;
+  /** What the edit form does: store the edit, then push it straight away. A form opened before the record was sent has no remoteId. */
+  save: (id: string, value: string, remoteId?: string | null) => Promise<void>;
+  push: (id: string, value: string, remoteId?: string | null) => Promise<unknown>;
   upsertOne: (value: string, updatedAt: string) => Promise<boolean>;
-  /** Failed opportunities are sent again at every sync; the other kinds wait until they are saved again. */
-  afterNextSync: 'synced' | 'error';
 }
 const activity = (subject: string, over: Partial<Activity> = {}) => createActivity({ ...base, subject, ...over });
 const followUp = (title: string, over: Partial<FollowUp> = {}) => createFollowUp({ ...base, title, ...over });
@@ -148,34 +149,30 @@ const scenarios: Scenario[] = [
   {
     kind: 'activity', table: 'activities', deleteType: 'appointment', column: 'subject',
     make: (v, updatedAt) => activity(v, { updatedAt }),
-    save: (id, v) => updateActivity(activity(v, { id })),
-    push: (id, v) => directPushActivity(activity(v, { id })),
+    save: (id, v, remoteId = 'r1') => updateActivity(activity(v, { id, remoteId })),
+    push: (id, v, remoteId = 'r1') => directPushActivity(activity(v, { id, remoteId })),
     upsertOne: (v, updatedAt) => upsertPulledActivity(activity(v, { updatedAt })),
-    afterNextSync: 'error',
   },
   {
     kind: 'followup', table: 'follow_ups', deleteType: 'task', column: 'title',
     make: (v, updatedAt) => followUp(v, { updatedAt }),
-    save: (id, v) => updateFollowUp(followUp(v, { id })),
-    push: (id, v) => directPushFollowUp(followUp(v, { id })),
+    save: (id, v, remoteId = 'r1') => updateFollowUp(followUp(v, { id, remoteId })),
+    push: (id, v, remoteId = 'r1') => directPushFollowUp(followUp(v, { id, remoteId })),
     upsertOne: (v, updatedAt) => upsertPulledFollowUp(followUp(v, { updatedAt })),
-    afterNextSync: 'error',
   },
   {
     kind: 'contact', table: 'contacts', deleteType: 'contact', column: 'job_title',
     make: (v, updatedAt) => contact(v, { updatedAt }),
-    save: (id, v) => upsertContact(contact(v, { id, syncStatus: 'pending', updatedAt: new Date().toISOString() })),
-    push: (id, v) => directPushContact(contact(v, { id })),
+    save: (id, v, remoteId = 'r1') => upsertContact(contact(v, { id, remoteId, syncStatus: 'pending', updatedAt: new Date().toISOString() })),
+    push: (id, v, remoteId = 'r1') => directPushContact(contact(v, { id, remoteId })),
     upsertOne: (v, updatedAt) => upsertContactBulk(contact(v, { updatedAt })),
-    afterNextSync: 'error',
   },
   {
     kind: 'opportunity', table: 'opportunities', deleteType: 'opportunity', column: 'subject',
     make: (v, updatedAt) => opportunity(v, { updatedAt }),
-    save: (id, v) => updateOpportunity(opportunity(v, { id })),
-    push: (id, v) => directPushOpportunity(opportunity(v, { id })),
+    save: (id, v, remoteId = 'r1') => updateOpportunity(opportunity(v, { id, remoteId })),
+    push: (id, v, remoteId = 'r1') => directPushOpportunity(opportunity(v, { id, remoteId })),
     upsertOne: (v, updatedAt) => upsertPulledOpportunity(opportunity(v, { updatedAt })),
-    afterNextSync: 'synced',
   },
 ];
 
@@ -213,7 +210,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, column, make, save, push, upsertOne, afterNextSync }) => {
+describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, column, make, save, push, upsertOne }) => {
   const onServer = (value: string, time: string) => {
     dynamics.records = [{ kind, record: make(value, iso(time)) }];
   };
@@ -264,15 +261,40 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, 
     expect(rows()).toEqual([{ value: 'colleague again', status: 'synced' }]);
   });
 
-  it('is sent again by itself after a rejection only when it is an opportunity', async () => {
+  it('is sent again by itself after a rejection', async () => {
     await failedEdit();
     dynamics.rejectsPush = false;
     await sync('10:32');
-    expect(rows()).toEqual([{ value: 'my edit', status: afterNextSync }]);
-    expect(Object.values(dynamics.records[0].record).includes('my edit')).toBe(afterNextSync === 'synced');
+    expect(rows()).toEqual([{ value: 'my edit', status: 'synced' }]);
+    expect(Object.values(dynamics.records[0].record)).toContain('my edit');
   });
 
-  it('leaves a record that never reached Dynamics alone', async () => {
+  it('is not created twice when a form opened before a retry sent it is saved', async () => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    clock('10:10');
+    await save(localId(), 'my edit', null);
+    await push(localId(), 'my edit', null);
+    expect(dynamics.records.map((r) => r.record.remoteId)).toEqual(['r1']);
+    expect(rows()).toEqual([{ value: 'my edit', status: 'synced' }]);
+  });
+
+  it('is not created twice when it is saved and sent while a sync is working through the queue', async () => {
+    onServer('created here', '10:00');
+    await sync('10:02');
+    sqlite.exec(`UPDATE ${table} SET id = 'a', remote_id = NULL, sync_status = 'error';
+      CREATE TEMP TABLE copy AS SELECT * FROM ${table}; UPDATE copy SET id = 'b';
+      INSERT INTO ${table} SELECT * FROM copy; DROP TABLE copy`);
+    dynamics.records = [];
+    dynamics.duringPush = (id) => {
+      dynamics.duringPush = null;
+      sqlite.exec(`UPDATE ${table} SET remote_id = 'sent-meanwhile', sync_status = 'synced' WHERE id != '${id}'`);
+    };
+    await pushPendingChanges('tok');
+    expect(dynamics.records.map((r) => r.record.remoteId)).toEqual([null, 'sent-meanwhile']);
+  });
+
+  it('sends a record that never reached Dynamics at the next push, and leaves it alone until then', async () => {
     onServer('created here', '10:00');
     await sync('10:02');
     sqlite.exec(`UPDATE ${table} SET id = 'local', remote_id = NULL, sync_status = 'error'`);
@@ -282,7 +304,7 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, 
     expect(rows()).toContainEqual({ value: 'created here', status: 'error' });
     await sync('10:32');
     expect(rows()).toHaveLength(2);
-    expect(rows()).toContainEqual({ value: 'created here', status: afterNextSync });
+    expect(rows()).toContainEqual({ value: 'created here', status: 'synced' });
   });
 
   it('keeps a record deleted here away when it changed after the last sync', async () => {

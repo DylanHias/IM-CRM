@@ -87,7 +87,7 @@ export async function upsertContact(contact: Contact): Promise<void> {
       mobile=excluded.mobile, notes=excluded.notes, contact_type=excluded.contact_type,
       contact_type_id=excluded.contact_type_id, country_id=excluded.country_id, country_name=excluded.country_name,
       cloud_contact=excluded.cloud_contact, is_primary=excluded.is_primary,
-      sync_status=excluded.sync_status, remote_id=excluded.remote_id,
+      sync_status=excluded.sync_status, remote_id=COALESCE(excluded.remote_id, contacts.remote_id),
       synced_at=excluded.synced_at, updated_at=excluded.updated_at`,
     [
       contact.id, contact.customerId, contact.firstName, contact.lastName,
@@ -295,10 +295,11 @@ export async function markContactSyncError(id: string): Promise<void> {
   );
 }
 
+/** Includes contacts whose last push failed, so they are retried instead of staying local forever. */
 export async function queryPendingContacts(): Promise<Contact[]> {
   const db = await getDb();
   const rows = await db.select<ContactRow[]>(
-    `SELECT * FROM contacts WHERE sync_status = 'pending' ORDER BY created_at`
+    `SELECT * FROM contacts WHERE sync_status IN ('pending', 'error') ORDER BY created_at`
   );
   return rows.map(rowToContact);
 }

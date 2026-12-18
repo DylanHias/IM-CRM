@@ -2,8 +2,8 @@ import { isOnline, isTauriApp } from '@/lib/utils/offlineUtils';
 import { getAccessToken } from '@/lib/auth/authHelpers';
 import { d365Request } from '@/lib/auth/msalConfig';
 import { getD365Adapter } from '@/lib/sync/d365Adapter';
-import { markActivitySynced } from '@/lib/db/queries/activities';
-import { markFollowUpSynced } from '@/lib/db/queries/followups';
+import { markActivitySynced, queryActivityRemoteId } from '@/lib/db/queries/activities';
+import { markFollowUpSynced, queryFollowUpRemoteId } from '@/lib/db/queries/followups';
 import { markOpportunitySynced, queryOpportunityRemoteId } from '@/lib/db/queries/opportunities';
 import { markContactSynced, queryContactPushInfo } from '@/lib/db/queries/contacts';
 import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
@@ -13,6 +13,7 @@ import type { LookupTableKey } from '@/types/lookupTable';
 import type { Activity, Contact, FollowUp, Opportunity } from '@/types/entities';
 import type { OpportunityOptionValues, OpportunityLookupValues, AccountCloudOwners, AccountVendorIds } from '@/lib/sync/d365Adapter';
 
+// Every push below looks up a missing remoteId: the caller's copy can predate a background sync that already created the record in D365.
 async function tryDirectPush<T>(
   pushFn: (token: string) => Promise<T>,
 ): Promise<{ success: true; result: T } | { success: false; error?: string }> {
@@ -62,7 +63,8 @@ export async function directPushActivity(
     const adapter = getD365Adapter();
     const d365Id = await getCallerD365Id(token);
     const contactInfo = activity.contactId ? await queryContactPushInfo(activity.contactId) : null;
-    return adapter.pushActivity(token, activity, d365Id, contactInfo?.phone ?? null, contactInfo?.remoteId ?? null);
+    const remoteId = activity.remoteId ?? await queryActivityRemoteId(activity.id);
+    return adapter.pushActivity(token, { ...activity, remoteId }, d365Id, contactInfo?.phone ?? null, contactInfo?.remoteId ?? null);
   });
 
   if (result.success) {
@@ -78,7 +80,8 @@ export async function directPushFollowUp(
 ): Promise<DirectPushResult> {
   const result = await tryDirectPush(async (token) => {
     const adapter = getD365Adapter();
-    return adapter.pushFollowUp(token, followUp);
+    const remoteId = followUp.remoteId ?? await queryFollowUpRemoteId(followUp.id);
+    return adapter.pushFollowUp(token, { ...followUp, remoteId });
   });
 
   if (result.success) {
@@ -94,7 +97,8 @@ export async function directPushContact(
 ): Promise<{ remoteId: string } | null> {
   const result = await tryDirectPush(async (token) => {
     const adapter = getD365Adapter();
-    return adapter.pushContact(token, contact);
+    const remoteId = contact.remoteId ?? (await queryContactPushInfo(contact.id))?.remoteId ?? null;
+    return adapter.pushContact(token, { ...contact, remoteId });
   });
 
   if (result.success) {
@@ -199,7 +203,6 @@ export async function directPushOpportunity(
       resolveOpportunityLookupValues(opportunity),
       opportunity.contactId ? queryContactPushInfo(opportunity.contactId) : Promise.resolve(null),
     ]);
-    // The caller's copy can predate a background sync that already created it in D365.
     const remoteId = opportunity.remoteId ?? await queryOpportunityRemoteId(opportunity.id);
     return adapter.pushOpportunity(token, { ...opportunity, remoteId }, optionValues, lookupValues, contactInfo?.remoteId ?? null);
   });
