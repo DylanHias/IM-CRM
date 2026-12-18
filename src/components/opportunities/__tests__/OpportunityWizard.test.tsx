@@ -102,6 +102,8 @@ describe('OpportunityWizard customer need editor', () => {
     openSection('Deal');
     fireEvent.click(screen.getByRole('button', { name: /Create opportunity/ }));
     expect(await screen.findByText(/Still needed:.*Customer Need/)).toBeInTheDocument();
+    openSection('Deal');
+    expect(need().closest('div[class*="!border-destructive"]')).not.toBeNull();
   });
 
   it('keeps the customer need as plain text with a tag', async () => {

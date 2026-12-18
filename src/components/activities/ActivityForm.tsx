@@ -12,7 +12,7 @@ import { DateTimePicker } from '@/components/ui/DateTimePicker';
 import { ActivityTypePicker } from '@/components/activities/ActivityTypePicker';
 import { useActivities } from '@/hooks/useActivities';
 import { useSettingsStore } from '@/store/settingsStore';
-import { descriptionForMode } from '@/lib/mentions/descriptionFormat';
+import { convertDescription, modeForType } from '@/lib/mentions/descriptionFormat';
 import { htmlIsEmpty } from '@/lib/utils/htmlUtils';
 import { todayISO, nowDatetimeLocal, addHoursLocal } from '@/lib/utils/dateUtils';
 import { CheckCircle2, Loader2, AlertCircle } from 'lucide-react';
@@ -46,7 +46,8 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
 
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
-  const isCall = type === 'call';
+  const mode = modeForType(type);
+  const isCall = mode === 'plain';
   const isAppointmentType = type === 'meeting' || type === 'visit';
   const [startTime, setStartTime] = useState(nowDatetimeLocal);
   const [occurredAt, setOccurredAt] = useState(() => addHoursLocal(nowDatetimeLocal(), defaultAppointmentDurationHours));
@@ -135,7 +136,7 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
         <Label>Activity Type *</Label>
         <ActivityTypePicker value={type} onChange={(newType) => {
           setTypeOverride(newType);
-          if ((newType === 'call') !== isCall) setDescription((d) => descriptionForMode(d, isCall ? 'rich' : 'plain'));
+          setDescription((d) => convertDescription(d, mode, modeForType(newType)));
           const wasAppointment = type === 'meeting' || type === 'visit';
           const isNowAppointment = newType === 'meeting' || newType === 'visit';
           if (wasAppointment !== isNowAppointment) {
@@ -176,14 +177,16 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
       <div className="col-span-2 space-y-1">
         <Label id="description-label" onClick={() => document.getElementById('description')?.focus()}>Description</Label>
         <MentionEditor
-          key={isCall ? 'plain' : 'rich'}
-          mode={isCall ? 'plain' : 'rich'}
+          key={mode}
+          mode={mode}
           id="description"
           aria-labelledby="description-label"
           placeholder="What was discussed? Key outcomes, next steps..."
           value={description}
           onChange={setDescription}
           className="h-[160px]"
+          // leaves room for the toolbar inside the fixed frame
+          editorClassName={isCall ? undefined : 'min-h-[120px]'}
         />
       </div>
 

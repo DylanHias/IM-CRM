@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { MentionEditor } from '@/components/mentions/MentionEditor';
-import { descriptionForMode } from '@/lib/mentions/descriptionFormat';
+import { convertDescription, descriptionForMode, descriptionIsEmpty, descriptionToSave, modeForType } from '@/lib/mentions/descriptionFormat';
 import { ActivityTypePicker } from '@/components/activities/ActivityTypePicker';
 import { RichTextEditor } from '@/components/ui/rich-text-editor';
 import { htmlIsEmpty } from '@/lib/utils/htmlUtils';
@@ -117,6 +117,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
   const [editType, setEditType] = useState<Activity['type']>('meeting');
   const [editSubject, setEditSubject] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [editOpenedDescription, setEditOpenedDescription] = useState('');
   const [editStartTime, setEditStartTime] = useState('');
   const [editOccurredAt, setEditOccurredAt] = useState('');
   const [editDirection, setEditDirection] = useState<'outgoing' | 'incoming'>('outgoing');
@@ -193,7 +194,9 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
     setEditingActivity(activity);
     setEditType(activity.type);
     setEditSubject(activity.subject);
-    setEditDescription(descriptionForMode(activity.description ?? '', activity.type === 'call' ? 'plain' : 'rich'));
+    const opened = descriptionForMode(activity.description ?? '', modeForType(activity.type));
+    setEditDescription(opened);
+    setEditOpenedDescription(opened);
     const isAppt = activity.type === 'meeting' || activity.type === 'visit';
     setEditStartTime(activity.startTime ? isoToDatetimeLocal(activity.startTime) : nowDatetimeLocal());
     setEditOccurredAt(isAppt ? isoToDatetimeLocal(activity.occurredAt) : activity.occurredAt.split('T')[0]);
@@ -211,7 +214,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
         ...editingActivity,
         type: editType,
         subject: editSubject.trim(),
-        description: htmlIsEmpty(editDescription) ? null : editDescription,
+        description: descriptionToSave(editingActivity.description, editOpenedDescription, editDescription, modeForType(editType)),
         occurredAt: new Date(editOccurredAt).toISOString(),
         startTime: isAppt ? new Date(editStartTime).toISOString() : null,
         contactId: editContactId === 'none' ? null : editContactId,
@@ -248,7 +251,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
         contactId: newActContactId === 'none' ? null : newActContactId,
         type: actType,
         subject: newActSubject.trim(),
-        description: htmlIsEmpty(newActDescription) ? null : newActDescription,
+        description: descriptionIsEmpty(newActDescription, modeForType(actType)) ? null : newActDescription,
         occurredAt: new Date(newActDate).toISOString(),
         startTime: isAppt ? new Date(newActStartTime).toISOString() : null,
         activityStatus: 'open',
@@ -639,7 +642,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
                   const wasAppt = editType === 'meeting' || editType === 'visit';
                   const isNowAppt = newType === 'meeting' || newType === 'visit';
                   setEditType(newType);
-                  if ((newType === 'call') !== (editType === 'call')) setEditDescription((d) => descriptionForMode(d, editType === 'call' ? 'rich' : 'plain'));
+                  setEditDescription((d) => convertDescription(d, modeForType(editType), modeForType(newType)));
                   if (wasAppt !== isNowAppt) {
                     const now = nowDatetimeLocal();
                     setEditStartTime(now);
@@ -742,7 +745,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
                   const wasAppt = prevType === 'meeting' || prevType === 'visit';
                   const isNowAppt = newType === 'meeting' || newType === 'visit';
                   setNewActType(newType);
-                  if ((newType === 'call') !== (prevType === 'call')) setNewActDescription((d) => descriptionForMode(d, prevType === 'call' ? 'rich' : 'plain'));
+                  setNewActDescription((d) => convertDescription(d, modeForType(prevType), modeForType(newType)));
                   if (wasAppt !== isNowAppt) {
                     const now = nowDatetimeLocal();
                     setNewActStartTime(now);
