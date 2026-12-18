@@ -7,6 +7,7 @@ interface RichTextEditorProps {
   onChange: (html: string) => void;
   className?: string;
   editorClassName?: string;
+  'aria-labelledby'?: string;
 }
 
 export function RichTextEditor(props: RichTextEditorProps) {

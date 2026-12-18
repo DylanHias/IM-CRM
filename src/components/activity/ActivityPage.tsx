@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { Building2, CalendarClock, Check, CheckSquare, Clock, ExternalLink, Inbox, Pencil, Plus, Search, Target, Trash2, X } from 'lucide-react';
 import { ViewBar, ViewBarSeparator, ViewBarSpacer } from '@/components/ui/view-bar';
 import { FullBleed } from '@/components/ui/full-bleed';
+import { MentionText } from '@/components/mentions/MentionText';
+import { viewDescription } from '@/lib/mentions/descriptionFormat';
 import { CompactPager } from '@/components/ui/compact-pager';
 import { Segmented } from '@/components/ui/segmented';
 import { Button } from '@/components/ui/button';
@@ -312,10 +314,9 @@ export function ActivityPage({ mode }: { mode: ActivityMode }) {
             ]}
           />
           {a.description && !htmlIsEmpty(a.description) && (
-            <div
-              className="prose prose-sm max-w-[68ch] select-text rounded-md border border-border bg-sunken p-3 text-foreground-2 dark:prose-invert [&_h1]:my-2 [&_h2]:my-2 [&_li]:my-0 [&_ol]:my-1 [&_p]:my-1 [&_ul]:my-1"
-              dangerouslySetInnerHTML={{ __html: a.description }}
-            />
+            <div className="prose prose-sm max-w-[68ch] select-text rounded-md border border-border bg-sunken p-3 text-foreground-2 dark:prose-invert [&_h1]:my-2 [&_h2]:my-2 [&_li]:my-0 [&_ol]:my-1 [&_p]:my-1 [&_ul]:my-1">
+              <MentionText {...viewDescription(a.type, a.description)} />
+            </div>
           )}
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => openCustomer(a.customerId, `&tab=activities&action=edit-activity&activityId=${a.id}`)}>

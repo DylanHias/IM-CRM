@@ -13,6 +13,8 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { MentionEditor } from '@/components/mentions/MentionEditor';
+import { descriptionForMode } from '@/lib/mentions/descriptionFormat';
 import { ActivityTypePicker } from '@/components/activities/ActivityTypePicker';
 import { RichTextEditor } from '@/components/ui/rich-text-editor';
 import { htmlIsEmpty } from '@/lib/utils/htmlUtils';
@@ -191,7 +193,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
     setEditingActivity(activity);
     setEditType(activity.type);
     setEditSubject(activity.subject);
-    setEditDescription(activity.description ?? '');
+    setEditDescription(descriptionForMode(activity.description ?? '', activity.type === 'call' ? 'plain' : 'rich'));
     const isAppt = activity.type === 'meeting' || activity.type === 'visit';
     setEditStartTime(activity.startTime ? isoToDatetimeLocal(activity.startTime) : nowDatetimeLocal());
     setEditOccurredAt(isAppt ? isoToDatetimeLocal(activity.occurredAt) : activity.occurredAt.split('T')[0]);
@@ -637,6 +639,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
                   const wasAppt = editType === 'meeting' || editType === 'visit';
                   const isNowAppt = newType === 'meeting' || newType === 'visit';
                   setEditType(newType);
+                  if ((newType === 'call') !== (editType === 'call')) setEditDescription((d) => descriptionForMode(d, editType === 'call' ? 'rich' : 'plain'));
                   if (wasAppt !== isNowAppt) {
                     const now = nowDatetimeLocal();
                     setEditStartTime(now);
@@ -692,15 +695,18 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
                 <Input value={editSubject} onChange={(e) => setEditSubject(e.target.value)} required />
               </div>
               <div className="space-y-1 flex flex-col flex-1 min-h-0">
-                <Label>Description</Label>
+                <Label id="edit-activity-description-label">Description</Label>
                 {editType === 'call' ? (
-                  <Textarea
+                  <MentionEditor
+                    mode="plain"
+                    aria-labelledby="edit-activity-description-label"
                     value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    className="resize-none flex-1 min-h-0 overflow-y-auto"
+                    onChange={setEditDescription}
+                    className="flex-1 min-h-0"
                   />
                 ) : (
                   <RichTextEditor
+                    aria-labelledby="edit-activity-description-label"
                     value={editDescription}
                     onChange={setEditDescription}
                     className="flex-1 min-h-0"
@@ -736,6 +742,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
                   const wasAppt = prevType === 'meeting' || prevType === 'visit';
                   const isNowAppt = newType === 'meeting' || newType === 'visit';
                   setNewActType(newType);
+                  if ((newType === 'call') !== (prevType === 'call')) setNewActDescription((d) => descriptionForMode(d, prevType === 'call' ? 'rich' : 'plain'));
                   if (wasAppt !== isNowAppt) {
                     const now = nowDatetimeLocal();
                     setNewActStartTime(now);
@@ -795,15 +802,18 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
                 <Input value={newActSubject} onChange={(e) => setNewActSubject(e.target.value)} required />
               </div>
               <div className="space-y-1 flex flex-col flex-1 min-h-0">
-                <Label>Description</Label>
+                <Label id="new-activity-description-label">Description</Label>
                 {(newActType ?? defaultActivityType) === 'call' ? (
-                  <Textarea
+                  <MentionEditor
+                    mode="plain"
+                    aria-labelledby="new-activity-description-label"
                     value={newActDescription}
-                    onChange={(e) => setNewActDescription(e.target.value)}
-                    className="resize-none flex-1 min-h-0 overflow-y-auto"
+                    onChange={setNewActDescription}
+                    className="flex-1 min-h-0"
                   />
                 ) : (
                   <RichTextEditor
+                    aria-labelledby="new-activity-description-label"
                     value={newActDescription}
                     onChange={setNewActDescription}
                     className="flex-1 min-h-0"

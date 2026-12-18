@@ -1,6 +1,7 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import type { Editor } from '@tiptap/react';
 import userEvent from '@testing-library/user-event';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ActivityForm } from '@/components/activities/ActivityForm';
 import { useSettingsStore } from '@/store/settingsStore';
 import { mockRouter } from '@/__tests__/setup';
@@ -18,6 +19,18 @@ vi.mock('@/components/ui/DateTimePicker', () => ({
 }));
 
 const mockCreateActivity = vi.fn();
+
+const colleagues = vi.hoisted(() => [
+  { id: 't1', name: 'Tom Stevens', email: null, photo: null },
+  { id: 'w1', name: 'Warda Ait Hamou', email: null, photo: null },
+]);
+vi.mock('@/hooks/useColleagues', () => ({ useColleagues: () => ({ colleagues, loading: false }) }));
+
+const descriptionEditor = () => (screen.getByLabelText(/description/i) as HTMLElement & { editor: Editor }).editor;
+const insert = (content: Parameters<Editor['commands']['insertContent']>[0]) =>
+  act(async () => {
+    descriptionEditor().commands.insertContent(content);
+  });
 
 vi.mock('@/hooks/useActivities', () => ({
   useActivities: () => ({
@@ -79,6 +92,55 @@ describe('ActivityForm', () => {
   it('renders description textarea', () => {
     render(<ActivityForm {...defaultProps} />);
     expect(screen.getByLabelText(/description/i)).toBeInTheDocument();
+  });
+
+  describe('description editor', () => {
+  afterEach(() => useSettingsStore.getState().resetAll());
+
+  it('submits a call description as plain text with a picked and a typed tag', async () => {
+    useSettingsStore.getState().updateSetting('defaultActivityType', 'call');
+    const user = userEvent.setup();
+    render(<ActivityForm {...defaultProps} />);
+    await user.type(screen.getByLabelText(/subject/i), 'Call');
+    await insert([
+      { type: 'text', text: 'asked ' },
+      { type: 'mention', attrs: { id: 'w1', label: 'Warda Ait Hamou' } },
+      { type: 'text', text: ' & @Tom Stevens <b>' },
+    ]);
+    await user.click(screen.getByRole('button', { name: /log activity/i }));
+    await waitFor(() => expect(mockCreateActivity).toHaveBeenCalledTimes(1));
+    expect(mockCreateActivity.mock.calls[0][0].description).toBe('asked @Warda Ait Hamou & @Tom Stevens <b>');
+  });
+
+  it('submits a meeting description as html', async () => {
+    useSettingsStore.getState().updateSetting('defaultActivityType', 'meeting');
+    const user = userEvent.setup();
+    render(<ActivityForm {...defaultProps} />);
+    await user.type(screen.getByLabelText(/subject/i), 'Meet');
+    await insert([{ type: 'text', text: 'with @Tom Stevens' }]);
+    await user.click(screen.getByRole('button', { name: /log activity/i }));
+    await waitFor(() => expect(mockCreateActivity).toHaveBeenCalledTimes(1));
+    expect(mockCreateActivity.mock.calls[0][0].description).toBe('<p>with @Tom Stevens</p>');
+  });
+
+  it('keeps the description, with line breaks, when the type changes', async () => {
+    useSettingsStore.getState().updateSetting('defaultActivityType', 'call');
+    const user = userEvent.setup();
+    render(<ActivityForm {...defaultProps} />);
+    await insert([
+      { type: 'paragraph', content: [{ type: 'text', text: 'a < b' }] },
+      { type: 'paragraph', content: [{ type: 'text', text: 'c' }] },
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Note' }));
+    await waitFor(() => expect(screen.getByLabelText(/description/i).innerHTML).toContain('<p>c</p>'));
+    expect(screen.getByLabelText(/description/i).textContent).toBe('a < bc');
+    await user.click(screen.getByRole('button', { name: 'Call' }));
+    await waitFor(() => expect(screen.getByLabelText(/description/i).querySelectorAll('p')).toHaveLength(2));
+    await user.type(screen.getByLabelText(/subject/i), 'S');
+    await user.click(screen.getByRole('button', { name: /log activity/i }));
+    await waitFor(() => expect(mockCreateActivity).toHaveBeenCalledTimes(1));
+    expect(mockCreateActivity.mock.calls[0][0].description).toBe('a < b\nc');
+  });
   });
 
   it('shows error styling and blocks submit when subject is empty', () => {

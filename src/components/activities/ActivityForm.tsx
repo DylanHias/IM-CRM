@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { MentionEditor } from '@/components/mentions/MentionEditor';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/DatePicker';
@@ -12,6 +12,8 @@ import { DateTimePicker } from '@/components/ui/DateTimePicker';
 import { ActivityTypePicker } from '@/components/activities/ActivityTypePicker';
 import { useActivities } from '@/hooks/useActivities';
 import { useSettingsStore } from '@/store/settingsStore';
+import { descriptionForMode } from '@/lib/mentions/descriptionFormat';
+import { htmlIsEmpty } from '@/lib/utils/htmlUtils';
 import { todayISO, nowDatetimeLocal, addHoursLocal } from '@/lib/utils/dateUtils';
 import { CheckCircle2, Loader2, AlertCircle } from 'lucide-react';
 import type { Contact, ActivityStatus } from '@/types/entities';
@@ -44,6 +46,7 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
 
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
+  const isCall = type === 'call';
   const isAppointmentType = type === 'meeting' || type === 'visit';
   const [startTime, setStartTime] = useState(nowDatetimeLocal);
   const [occurredAt, setOccurredAt] = useState(() => addHoursLocal(nowDatetimeLocal(), defaultAppointmentDurationHours));
@@ -87,7 +90,7 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
         contactId: contactId === 'none' ? null : contactId,
         type,
         subject: subject.trim(),
-        description: description.trim() || null,
+        description: isCall ? description.trim() || null : htmlIsEmpty(description) ? null : description,
         occurredAt: new Date(occurredAt).toISOString(),
         startTime: isAppointmentType ? new Date(startTime).toISOString() : null,
         activityStatus: type === 'note' ? 'completed' : activityStatus,
@@ -132,6 +135,7 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
         <Label>Activity Type *</Label>
         <ActivityTypePicker value={type} onChange={(newType) => {
           setTypeOverride(newType);
+          if ((newType === 'call') !== isCall) setDescription((d) => descriptionForMode(d, isCall ? 'rich' : 'plain'));
           const wasAppointment = type === 'meeting' || type === 'visit';
           const isNowAppointment = newType === 'meeting' || newType === 'visit';
           if (wasAppointment !== isNowAppointment) {
@@ -170,14 +174,16 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
       </div>
 
       <div className="col-span-2 space-y-1">
-        <Label htmlFor="description">Description</Label>
-        <Textarea
+        <Label id="description-label" onClick={() => document.getElementById('description')?.focus()}>Description</Label>
+        <MentionEditor
+          key={isCall ? 'plain' : 'rich'}
+          mode={isCall ? 'plain' : 'rich'}
           id="description"
+          aria-labelledby="description-label"
           placeholder="What was discussed? Key outcomes, next steps..."
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          rows={6}
-          className="h-[160px] resize-none overflow-y-auto"
+          onChange={setDescription}
+          className="h-[160px]"
         />
       </div>
 

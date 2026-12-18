@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { AlertCircle, Check, CheckCircle2, Copy, Loader2, Lock, Save, Trophy, XOctagon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { MentionEditor } from '@/components/mentions/MentionEditor';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -433,11 +433,13 @@ export function OpportunityWizard({
                 </Select>
               </Field>
               <Field label="Customer Need" wide colSpan={2} required error={hasError('customerNeed')}>
-                <Textarea
+                <MentionEditor
+                  mode="plain"
+                  aria-label="Customer Need"
                   value={customerNeed}
-                  onChange={(e) => setCustomerNeed(e.target.value)}
-                  rows={2}
+                  onChange={setCustomerNeed}
                   placeholder="What does the customer need?"
+                  className={cn('h-[80px]', hasError('customerNeed') && '!border-destructive focus-within:!ring-destructive')}
                 />
               </Field>
       </div>

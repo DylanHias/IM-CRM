@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { Building2, Pencil, ThumbsDown, Trophy } from 'lucide-react';
+import { MentionText } from '@/components/mentions/MentionText';
 import { Button } from '@/components/ui/button';
 import { Panel, PanelHeader, PanelBody } from '@/components/ui/panel';
 import { MetricStrip, Metric } from '@/components/ui/metric-strip';
@@ -127,7 +128,7 @@ export function OpportunityDetail({ opportunity: o, companyName, onEdit, onClose
       {o.customerNeed && (
         <Panel>
           <PanelHeader title="Customer need" />
-          <PanelBody className="select-text whitespace-pre-wrap leading-relaxed text-foreground-2">{o.customerNeed}</PanelBody>
+          <PanelBody className="select-text whitespace-pre-wrap leading-relaxed text-foreground-2"><MentionText mode="plain" text={o.customerNeed} /></PanelBody>
         </Panel>
       )}
 

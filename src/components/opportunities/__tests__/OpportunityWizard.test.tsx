@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import type { Editor } from '@tiptap/react';
+vi.mock('@/hooks/useColleagues', () => ({
+  useColleagues: () => ({ colleagues: [{ id: 'w1', name: 'Warda Ait Hamou', email: null, photo: null }], loading: false }),
+}));
+
 import { OpportunityWizard } from '@/components/opportunities/OpportunityWizard';
 import { createCustomer, createOpportunity } from '@/__tests__/mocks/factories';
 
@@ -86,5 +91,30 @@ describe('OpportunityWizard', () => {
     openSection('Financials');
     expect(screen.getByText(/Est\. Margin/)).toBeInTheDocument();
     expect(screen.getByDisplayValue('1,234.50')).toBeInTheDocument();
+  });
+});
+
+describe('OpportunityWizard customer need editor', () => {
+  const need = () => screen.getByLabelText(/Customer Need/) as HTMLElement & { editor: Editor };
+
+  it('flags an empty customer need', async () => {
+    renderNew();
+    openSection('Deal');
+    fireEvent.click(screen.getByRole('button', { name: /Create opportunity/ }));
+    expect(await screen.findByText(/Still needed:.*Customer Need/)).toBeInTheDocument();
+  });
+
+  it('keeps the customer need as plain text with a tag', async () => {
+    renderNew();
+    openSection('Deal');
+    await act(async () => {
+      need().editor.commands.insertContent([
+        { type: 'text', text: 'ask ' },
+        { type: 'mention', attrs: { id: 'w1', label: 'Warda Ait Hamou' } },
+        { type: 'text', text: ' <b>' },
+      ]);
+    });
+    openSection('Review');
+    expect(screen.getByText('ask @Warda Ait Hamou <b>')).toBeInTheDocument();
   });
 });

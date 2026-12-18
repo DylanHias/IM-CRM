@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { ACTIVITY_ICONS, STATUS_CONFIG } from './ActivityItem';
 import { formatDate, formatDateTime } from '@/lib/utils/dateUtils';
 import { formatDisplayName } from '@/lib/utils/nameUtils';
+import { MentionText } from '@/components/mentions/MentionText';
+import { viewDescription } from '@/lib/mentions/descriptionFormat';
 import { htmlIsEmpty } from '@/lib/utils/htmlUtils';
 import type { Activity } from '@/types/entities';
 
@@ -74,10 +76,9 @@ export function ActivityPreviewDialog({ activity, contactName, onClose, onEdit, 
           {activity.description && !htmlIsEmpty(activity.description) && (
             <div>
               <p className="text-xs text-muted-foreground mb-1">Description</p>
-              <div
-                className="prose prose-sm dark:prose-invert max-w-none text-foreground h-[420px] overflow-y-auto rounded-md border bg-muted/30 p-3 [&_p]:my-1 [&_h1]:my-2 [&_h2]:my-2 [&_h3]:my-2 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0"
-                dangerouslySetInnerHTML={{ __html: activity.description }}
-              />
+              <div className="prose prose-sm dark:prose-invert max-w-none text-foreground h-[420px] overflow-y-auto rounded-md border bg-muted/30 p-3 [&_p]:my-1 [&_h1]:my-2 [&_h2]:my-2 [&_h3]:my-2 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0">
+                <MentionText {...viewDescription(activity.type, activity.description)} />
+              </div>
             </div>
           )}
 

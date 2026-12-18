@@ -30,10 +30,11 @@ export function MentionPill({ name, photo }: { name: string; photo: string | nul
       role="img"
       aria-label={name}
       // not-prose: typography styles would add margins to the photo
-      className="not-prose inline-flex items-center gap-1 rounded-full bg-accent text-accent-foreground px-1.5 py-px text-[0.95em] align-baseline"
+      className="not-prose inline-flex items-center gap-1 rounded-full bg-accent text-accent-foreground py-0.5 pl-0.5 pr-2 leading-4 text-[0.95em] align-baseline transition-colors hover:bg-primary/20"
     >
       <MentionAvatar name={name} photo={photo} />
-      {name}
+      {/* a flex container takes its baseline from its first item; this item makes it the name's */}
+      <span className="self-baseline">{name}</span>
     </span>
   );
 }

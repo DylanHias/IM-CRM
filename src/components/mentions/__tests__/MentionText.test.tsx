@@ -51,3 +51,20 @@ describe('MentionText rich', () => {
     expect(c).toHaveTextContent('kept');
   });
 });
+
+describe('MentionPill', () => {
+  it('puts the name on the surrounding text baseline', () => {
+    render(<MentionText mode="plain" text="@Tom Stevens" />);
+    expect(screen.getByLabelText('Tom Stevens').querySelector('.self-baseline')).toHaveTextContent('Tom Stevens');
+  });
+
+  it('keeps the photo evenly inside the pill', () => {
+    render(<MentionText mode="plain" text="@Tom Stevens" />);
+    expect(screen.getByLabelText('Tom Stevens')).toHaveClass('py-0.5', 'pl-0.5', 'pr-2', 'leading-4');
+  });
+
+  it('lightens its background on hover', () => {
+    render(<MentionText mode="plain" text="@Tom Stevens" />);
+    expect(screen.getByLabelText('Tom Stevens')).toHaveClass('transition-colors', 'hover:bg-primary/20');
+  });
+});
