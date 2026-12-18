@@ -228,12 +228,12 @@ export async function markFollowUpSyncError(id: string): Promise<void> {
 export async function upsertPulledFollowUp(followUp: FollowUp): Promise<boolean> {
   const db = await getDb();
 
-  // Skip if this remote_id exists locally with pending changes
+  // Skip if this remote_id exists locally with an unsent or failed edit
   const existing = await db.select<FollowUpRow[]>(
     `SELECT id, sync_status FROM follow_ups WHERE remote_id = $1`,
     [followUp.remoteId]
   );
-  if (existing.length > 0 && existing[0].sync_status === 'pending') {
+  if (existing.length > 0 && existing[0].sync_status !== 'synced') {
     return false;
   }
 
@@ -312,7 +312,7 @@ export async function bulkUpsertFollowUps(
     if (!customerIdSet.has(followUp.customerId)) { skipped++; continue; }
     const prev = followUp.remoteId ? existing.get(followUp.remoteId) : undefined;
     if (prev) {
-      if (prev.syncStatus === 'pending') { skipped++; continue; }
+      if (prev.syncStatus !== 'synced') { skipped++; continue; }
       toUpdate.push({ followUp, localId: prev.localId });
     } else {
       toInsert.push(followUp);

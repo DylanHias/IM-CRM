@@ -73,7 +73,7 @@ On the right, **History** shows your recent sync runs in a table, 20 per page:
 
 ## Pending Items
 
-Items waiting to sync show a small **"Pending sync"** badge in their respective lists (Activities, Follow-Ups). If a previous sync failed, you'll see an **error badge** instead. These items will retry on the next sync.
+Items waiting to sync show a small **"Pending sync"** badge in their respective lists (Activities, Follow-Ups). They are sent again on the next sync. If Dynamics 365 refused an item, activities show an **error badge** instead. Your version is kept, and changes colleagues make to that item don't come in until you open it, save it again and it is sent.
 
 ## Pending Label
 

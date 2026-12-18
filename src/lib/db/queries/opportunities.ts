@@ -331,7 +331,7 @@ export async function bulkUpsertOpportunities(
     const mapped: Opportunity = contactId !== opp.contactId ? { ...opp, contactId } : opp;
     const prev = opp.remoteId ? existing.get(opp.remoteId) : undefined;
     if (prev) {
-      if (prev.syncStatus === 'pending') { skipped++; continue; }
+      if (prev.syncStatus !== 'synced') { skipped++; continue; }
       toUpdate.push({ opp: mapped, localId: prev.localId });
     } else {
       toInsert.push(mapped);
@@ -462,7 +462,7 @@ export async function upsertPulledOpportunity(opp: Opportunity): Promise<boolean
     `SELECT id, sync_status FROM opportunities WHERE remote_id = $1`,
     [opp.remoteId]
   );
-  if (existing.length > 0 && existing[0].sync_status === 'pending') return false;
+  if (existing.length > 0 && existing[0].sync_status !== 'synced') return false;
 
   const customerExists = await db.select<{ id: string }[]>(
     `SELECT id FROM customers WHERE id = $1`,

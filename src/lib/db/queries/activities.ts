@@ -125,12 +125,12 @@ export async function markActivitySyncError(id: string): Promise<void> {
 export async function upsertPulledActivity(activity: Activity): Promise<boolean> {
   const db = await getDb();
 
-  // Skip if this remote_id exists locally with pending changes (local edits take priority)
+  // Skip if this remote_id exists locally with an unsent or failed edit (local edits take priority)
   const existing = await db.select<ActivityRow[]>(
     `SELECT id, sync_status FROM activities WHERE remote_id = $1`,
     [activity.remoteId]
   );
-  if (existing.length > 0 && existing[0].sync_status === 'pending') {
+  if (existing.length > 0 && existing[0].sync_status !== 'synced') {
     return false;
   }
 
@@ -231,7 +231,7 @@ export async function bulkUpsertActivities(
     const mapped: Activity = contactId !== activity.contactId ? { ...activity, contactId } : activity;
     const prev = activity.remoteId ? existing.get(activity.remoteId) : undefined;
     if (prev) {
-      if (prev.syncStatus === 'pending') { skipped++; continue; }
+      if (prev.syncStatus !== 'synced') { skipped++; continue; }
       toUpdate.push({ activity: mapped, localId: prev.localId });
     } else {
       toInsert.push(mapped);

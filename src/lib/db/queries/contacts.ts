@@ -136,7 +136,7 @@ export async function upsertContactBulk(contact: Contact): Promise<boolean> {
       sync_status=excluded.sync_status, remote_id=excluded.remote_id,
       synced_at=excluded.synced_at, updated_at=excluded.updated_at
     WHERE (excluded.updated_at > contacts.updated_at OR contacts.updated_at IS NULL)
-      AND contacts.sync_status != 'pending'`,
+      AND contacts.sync_status = 'synced'`,
     [
       contact.id, contact.customerId, contact.firstName, contact.lastName,
       contact.jobTitle, contact.email, contact.phone, contact.mobile,
@@ -164,7 +164,7 @@ export async function preloadContactState(): Promise<Map<string, { localId: stri
 }
 
 /** Multi-value INSERT for bulk sync. Updates by remote_id when a synced row already exists locally
- *  (preserves the local UUID and the local-only `notes` field). Skips rows with pending local edits. */
+ *  (preserves the local UUID and the local-only `notes` field). Skips rows with unsent or failed local edits. */
 export async function bulkUpsertContacts(
   contacts: Contact[],
   customerIdSet: Set<string>,
@@ -179,7 +179,7 @@ export async function bulkUpsertContacts(
   for (const contact of filtered) {
     const prev = contact.remoteId ? existing.get(contact.remoteId) : undefined;
     if (prev) {
-      if (prev.syncStatus === 'pending') continue;
+      if (prev.syncStatus !== 'synced') continue;
       toUpdate.push({ contact, localId: prev.localId });
     } else {
       toInsert.push(contact);
@@ -223,7 +223,7 @@ export async function bulkUpsertContacts(
 
   // Chunked upsert for existing rows — PK conflict on the preserved local id
   // triggers DO UPDATE. notes / is_primary / created_at stay put (local-only or
-  // immutable). Rows with sync_status='pending' were already filtered above.
+  // immutable). Rows that aren't 'synced' were already filtered above.
   for (let i = 0; i < toUpdate.length; i += CHUNK) {
     const chunk = toUpdate.slice(i, i + CHUNK);
     const placeholders = chunk
