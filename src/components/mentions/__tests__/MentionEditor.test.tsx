@@ -371,6 +371,22 @@ describe('MentionEditor menu', () => {
     expect(onChange).toHaveBeenLastCalledWith('@x');
   });
 
+  it('stops explaining an empty list once a space is typed, unless it is loading', async () => {
+    setColleagues([]);
+    setup();
+    await type('@x y');
+    expect(screen.queryByText('Colleagues load after the first sync')).toBeNull();
+  });
+
+  it('loads a value holding a pill without React warnings', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { rerender } = render(<MentionEditor mode="plain" value="" onChange={vi.fn()} />);
+    rerender(<MentionEditor mode="plain" value="hi @Tom Stevens" onChange={vi.fn()} />);
+    await waitFor(() => expect(pillCount()).toBe(1));
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it('hides while the editor is not focused', async () => {
     setup();
     await type('@to');
@@ -414,6 +430,22 @@ describe('MentionEditor menu', () => {
       expect(onOpenChange).not.toHaveBeenCalled();
       await press('Escape');
       expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+
+    it('lets wheel and touch scrolling reach the menu', async () => {
+      setupDialog();
+      await type('@to');
+      const option = screen.getAllByRole('option', { hidden: true })[0];
+      for (const make of [
+        () => createEvent.wheel(option, { cancelable: true }),
+        () => createEvent.touchMove(option, { cancelable: true }),
+      ]) {
+        const event = make();
+        await act(async () => {
+          fireEvent(option, event);
+        });
+        expect(event.defaultPrevented).toBe(false);
+      }
     });
 
     it('picks with the mouse and keeps focus in the editor', async () => {

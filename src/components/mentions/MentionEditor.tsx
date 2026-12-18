@@ -110,6 +110,8 @@ export function MentionEditor({
   // The extension is created once and handles keys between renders, so it reads refs.
   const colleaguesRef = useRef(colleagues);
   colleaguesRef.current = colleagues;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const menuRef = useRef<MenuState | null>(null);
   const setMenu = (next: MenuState | null) => {
     menuRef.current = next;
@@ -144,7 +146,7 @@ export function MentionEditor({
     starterKit[mode],
     createMentionExtension({
       // without this, any "@x ..." sentence would keep the menu open
-      shouldShow: (query) => !/\s/.test(query) || colleaguesRef.current.length === 0 || matches(query).length > 0,
+      shouldShow: (query) => !/\s/.test(query) || loadingRef.current || matches(query).length > 0,
       onChange: (props) => setMenu(props && { props, index: 0 }),
       onKeyDown: handleMenuKey,
     }),
@@ -152,6 +154,7 @@ export function MentionEditor({
 
   const toEditorHtml = () =>
     mode === 'plain' ? plainTextToEditorHtml(value, colleagues) : richHtmlToEditorHtml(value || '', colleagues);
+  const [initialContent] = useState(toEditorHtml);
 
   const items = menu ? matches(menu.props.query) : [];
   const menuOpen = menu !== null && !blurred && !loading;
@@ -162,7 +165,7 @@ export function MentionEditor({
 
   const editor = useEditor({
     extensions,
-    content: toEditorHtml(),
+    content: initialContent,
     parseOptions: PARSE_OPTIONS[mode],
     autofocus: autoFocus ? 'end' : false,
     immediatelyRender: false,
@@ -200,9 +203,18 @@ export function MentionEditor({
   useEffect(() => {
     if (!editor || editor.isDestroyed || value === lastValueRef.current) return;
     lastValueRef.current = value;
-    editedRef.current = false;
-    const doc = createDocument(toEditorHtml(), editor.schema, PARSE_OPTIONS[mode]);
-    editor.commands.setContent(doc, { emitUpdate: false });
+    const html = toEditorHtml();
+    let cancelled = false;
+    // Tiptap renders pills with flushSync, which React refuses inside an effect.
+    // A newer value or an edit in the meantime wins.
+    queueMicrotask(() => {
+      if (cancelled || editor.isDestroyed || lastValueRef.current !== value) return;
+      editedRef.current = false;
+      editor.commands.setContent(createDocument(html, editor.schema, PARSE_OPTIONS[mode]), { emitUpdate: false });
+    });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new value reloads; new colleagues are handled below
   }, [value, editor]);
 

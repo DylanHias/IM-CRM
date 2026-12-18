@@ -63,6 +63,9 @@ export function MentionMenu({
         // clicks in the editor count as "outside"; the editor decides when to close
         onInteractOutside={(e) => e.preventDefault()}
         onMouseDown={(e) => e.preventDefault()}
+        // the dialog's scroll lock cancels wheel and touch moves on anything outside its content
+        onWheel={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
         className="max-h-[min(266px,var(--radix-popover-content-available-height))] overflow-y-auto overflow-x-hidden p-1"
       >
         {items.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">{emptyText}</p>}
