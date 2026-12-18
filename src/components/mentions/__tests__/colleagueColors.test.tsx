@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const queryUsers = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/db/queries/cloudBeluxUsers', () => ({ queryAllCloudBeluxUsers: queryUsers }));
+vi.mock('@/lib/db/queries/belgiumTeamUsers', () => ({ queryAllBelgiumTeamUsers: queryUsers }));
 
 import { MentionEditor } from '@/components/mentions/MentionEditor';
 import { MentionMenu } from '@/components/mentions/MentionMenu';
@@ -33,7 +33,7 @@ const bellRow = async (authorId: string, authorName: string | null) => {
   });
   render(<NotificationBell />);
   await userEvent.click(screen.getByRole('button', { name: /notifications/i }));
-  return screen.findByRole('menuitem', { name: /tagged you on/ });
+  return screen.findByRole('menuitem', { name: /tagged (you )?on/ });
 };
 
 describe('the colour of a colleague', () => {

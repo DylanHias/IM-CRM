@@ -22,7 +22,7 @@ export async function queryAllBelgiumTeamUsers(): Promise<BelgiumTeamUser[]> {
   const rows = await db.select<BelgiumTeamUserRow[]>(
     `SELECT * FROM belgium_team_users ORDER BY name COLLATE NOCASE`,
   );
-  return rows.map(rowToUser);
+  return rows.filter((row) => !row.name.startsWith('#')).map(rowToUser); // "# Svc-…" is a service account
 }
 
 export async function replaceBelgiumTeamUsers(users: BelgiumTeamUser[]): Promise<void> {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { queryAllCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
+import { queryAllBelgiumTeamUsers } from '@/lib/db/queries/belgiumTeamUsers';
 import { colleagueColor } from '@/lib/mentions/colleagueColor';
 import { formatDisplayName } from '@/lib/utils/nameUtils';
 import type { MentionColleague } from '@/lib/mentions/mentionText';
@@ -10,7 +10,7 @@ let cache: Promise<MentionColleague[]> | null = null;
 const listeners = new Set<() => void>();
 
 async function loadColleagues(): Promise<MentionColleague[]> {
-  const users = await queryAllCloudBeluxUsers();
+  const users = await queryAllBelgiumTeamUsers();
   const ids = users.map((u) => u.id).sort();
   return users
     .map((u) => ({

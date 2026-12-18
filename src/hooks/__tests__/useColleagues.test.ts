@@ -3,8 +3,8 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 
 const queryUsers = vi.fn();
 
-vi.mock('@/lib/db/queries/cloudBeluxUsers', () => ({
-  queryAllCloudBeluxUsers: () => queryUsers(),
+vi.mock('@/lib/db/queries/belgiumTeamUsers', () => ({
+  queryAllBelgiumTeamUsers: () => queryUsers(),
 }));
 
 import { useColleagues, invalidateColleagues } from '@/hooks/useColleagues';
