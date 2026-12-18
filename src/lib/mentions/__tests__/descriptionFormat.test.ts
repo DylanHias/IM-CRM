@@ -53,6 +53,8 @@ const PLAIN_LOOKALIKES = [
   'use <b> here\nnext',
   'x <i> y <u>',
   '1 < 2 and 3 > 2',
+  'budget <p and more',
+  '2 > 1, budget <p and more',
 ];
 
 describe('html detection', () => {
@@ -61,7 +63,15 @@ describe('html detection', () => {
     expect(viewDescription('call', text)).toEqual({ text, mode: 'plain' });
   });
 
+  it.each(['<p ', '<b ', '<b> ', '</b '])('stays fast on a long text full of %j', (part) => {
+    const text = part.repeat(50_000);
+    const start = Date.now();
+    expect(viewDescription('call', text).mode).toBe('plain');
+    expect(Date.now() - start).toBeLessThan(500);
+  });
+
   it('still recognises real html', () => {
+    expect(descriptionForMode('<p class="x">a</p>', 'plain')).toBe('a');
     expect(descriptionForMode('<p>a</p>', 'plain')).toBe('a');
     expect(descriptionForMode('x<br>y', 'plain')).toBe('x\ny');
     expect(descriptionForMode('<b>bold</b> text', 'plain')).toBe('bold text');

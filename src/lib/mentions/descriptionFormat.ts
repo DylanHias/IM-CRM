@@ -7,7 +7,7 @@ export const modeForType = (type: string): DescriptionMode => (type === 'call' ?
 
 // Elements that only html has; "<tom@x.be>" or "a<b and c>d" must not match.
 const STRUCTURAL_TAG =
-  /<(?:p|div|br|span|ul|ol|li|h[1-6]|table|thead|tbody|tfoot|tr|td|th|caption|blockquote|pre|hr|img|html|body|font|style|script)(?=[\s/>])/i;
+  /<(?:p|div|br|span|ul|ol|li|h[1-6]|table|thead|tbody|tfoot|tr|td|th|caption|blockquote|pre|hr|img|html|body|font|style|script)(?=[\s/>])[^>]*>/i;
 // Formatting tags double as plain-text look-alikes ("use <b> here"), so they need their closing tag too.
 const FORMATTING_TAGS = ['a', 'b', 'i', 'u', 's', 'em', 'strong', 'code', 'del', 'ins', 'sub', 'sup', 'strike'];
 const FORMATTING_PAIRS = FORMATTING_TAGS.map((t) => ({
@@ -16,7 +16,9 @@ const FORMATTING_PAIRS = FORMATTING_TAGS.map((t) => ({
 }));
 
 function looksLikeHtml(text: string): boolean {
-  return STRUCTURAL_TAG.test(text) || FORMATTING_PAIRS.some(({ open, close }) => open.test(text) && close.test(text));
+  // a tag needs its ">" ("budget <p and more" has none); cutting here also keeps the patterns linear
+  const closed = text.slice(0, text.lastIndexOf('>') + 1);
+  return STRUCTURAL_TAG.test(closed) || FORMATTING_PAIRS.some(({ open, close }) => open.test(closed) && close.test(closed));
 }
 
 const BLOCKS = new Set('p div li ul ol h1 h2 h3 h4 h5 h6 blockquote pre tr table thead tbody tfoot'.split(' '));

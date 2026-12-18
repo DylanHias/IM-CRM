@@ -4,7 +4,7 @@ import { createContext, useContext } from 'react';
 import { Mention, type MentionNodeAttrs, type MentionOptions } from '@tiptap/extension-mention';
 import { PluginKey } from '@tiptap/pm/state';
 import { NodeViewWrapper, ReactNodeViewRenderer, type Editor, type ReactNodeViewProps } from '@tiptap/react';
-import { splitMentions, type MentionColleague } from '@/lib/mentions/mentionText';
+import { mentionToText, splitMentions, type MentionColleague } from '@/lib/mentions/mentionText';
 import { MentionPill } from './MentionPill';
 
 type Suggestion = MentionOptions<unknown, MentionNodeAttrs>['suggestion'];
@@ -57,9 +57,17 @@ export function createMentionExtension({ shouldShow, onChange, onKeyDown }: Sugg
     addNodeView() {
       return ReactNodeViewRenderer(MentionNodeView, { as: 'span' });
     },
+    renderText({ node, parent, index }) {
+      const before = index > 0 ? parent.child(index - 1) : null;
+      const after = index + 1 < parent.childCount ? parent.child(index + 1) : null;
+      return mentionToText(
+        node.attrs.label,
+        before?.type === node.type ? `@${before.attrs.label}` : (before?.text ?? ''),
+        after?.text ?? '',
+      );
+    },
   }).configure({
     deleteTriggerWithBackspace: true,
-    renderText: ({ node }) => `@${node.attrs.label}`,
     suggestion: {
       pluginKey: suggestionKey,
       allowSpaces: true,

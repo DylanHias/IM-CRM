@@ -227,6 +227,13 @@ describe('rich html round trip', () => {
     expect(editorHtmlToRichHtml(editor)).toBe(html)
   })
 
+  it('adds no space where formatting or a line break already separates the name', () => {
+    const pill = '<span data-type="mention" data-id="t1" data-label="Tom Stevens"></span>'
+    expect(editorHtmlToRichHtml(`<p>x<strong>${pill}</strong>y<br>${pill}<br>z&nbsp;${pill}</p>`)).toBe(
+      '<p>x<strong>@Tom Stevens</strong>y<br>@Tom Stevens<br>z&nbsp;@Tom Stevens</p>',
+    )
+  })
+
   it('leaves html without mentions byte-identical', () => {
     const html = '<p>a<br/>b&nbsp;c jan@acme.be <i>x</p>'
     expect(richHtmlToEditorHtml(html, [tom])).toBe(html)

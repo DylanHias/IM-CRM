@@ -427,6 +427,54 @@ describe('MentionEditor rich mode', () => {
   });
 });
 
+describe('a tag glued to other text', () => {
+  const warda = person('w1', 'Warda Ait');
+  const pills: Record<string, MentionColleague> = { '[tom]': tom, '[warda]': warda };
+  const content = (doc: string) =>
+    doc.split(/(\[\w+\])/).filter(Boolean).map((part) =>
+      part in pills
+        ? { type: 'mention', attrs: { id: pills[part].id, label: pills[part].name } }
+        : { type: 'text', text: part },
+    );
+  const shownNames = () => screen.getAllByRole('img', { hidden: true }).map((p) => p.getAttribute('aria-label'));
+
+  // [what is in the editor, what is saved]
+  it.each([
+    ['a[tom]', 'a @Tom Stevens'],
+    ['/[tom]', '/ @Tom Stevens'],
+    ['[tom]-x', '@Tom Stevens -x'],
+    ['[tom]x', '@Tom Stevens x'],
+    ['a[tom]-x', 'a @Tom Stevens -x'],
+    ['[tom][warda]', '@Tom Stevens @Warda Ait'],
+    ['[tom][warda]é', '@Tom Stevens @Warda Ait é'],
+    ['[tom]', '@Tom Stevens'],
+    ['hi [tom] there', 'hi @Tom Stevens there'],
+    ['[tom], [warda].', '@Tom Stevens, @Warda Ait.'],
+    ['([tom]) "[warda]"', '(@Tom Stevens) "@Warda Ait"'],
+  ])('%s is saved readable and comes back as the same pills', async (doc, saved) => {
+    for (const mode of ['plain', 'rich'] as const) {
+      setColleagues([ann, tom, warda, person('t3', 'Tom Stevens-Jones')]);
+      const onChange = vi.fn();
+      render(<MentionEditor mode={mode} value="" onChange={onChange} />);
+      await act(async () => {
+        editor().commands.insertContent(content(doc));
+      });
+      const names = shownNames();
+      const value = onChange.mock.lastCall?.[0] as string;
+      expect(value).toBe(mode === 'plain' ? saved : `<p>${saved}</p>`);
+      cleanup();
+
+      render(<MentionEditor mode={mode} value={value} onChange={vi.fn()} />);
+      await act(async () => {});
+      expect(shownNames()).toEqual(names);
+      cleanup();
+      render(<MentionText mode={mode} text={value} />);
+      expect(shownNames()).toEqual(names);
+      cleanup();
+    }
+  });
+});
+
 describe('MentionEditor menu', () => {
   const setup = (mode: 'plain' | 'rich' = 'plain') => {
     const onChange = vi.fn();

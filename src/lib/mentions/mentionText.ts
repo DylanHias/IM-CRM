@@ -28,11 +28,19 @@ const namePattern = (name: string) =>
     .map((form) => form.split(/\s+/).map(escapeRegex).join(NAME_GAP))
     .join('|')
 
+// What may stand directly before and after a tag.
+const TAG_START = `(?<=^|[\\s(\\[{"'])`
+const TAG_END = '(?![\\p{L}\\p{N}\\p{M}_-])'
+
 const buildMentionRegex = (names: string[]) =>
-  new RegExp(
-    `(?<=^|[\\s(\\[{"'])@(${names.map(namePattern).join('|')})(?![\\p{L}\\p{N}\\p{M}_-])`,
-    'gu',
-  )
+  new RegExp(`${TAG_START}@(${names.map(namePattern).join('|')})${TAG_END}`, 'gu')
+
+const startFits = new RegExp(`${TAG_START}$`, 'u')
+const endFits = new RegExp(`^${TAG_END}`, 'u')
+
+/** A tag as it is saved: with a space where the text next to it would keep `splitMentions` from finding it again. */
+export const mentionToText = (name: string, before: string, after: string) =>
+  `${startFits.test(before) ? '' : ' '}@${name}${endFits.test(after) ? '' : ' '}`
 
 interface Matcher {
   byName: Map<string, MentionColleague>
@@ -145,8 +153,11 @@ export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[
 export function editorHtmlToRichHtml(html: string): string {
   if (!html.includes('data-type="mention"')) return html
   const doc = new DOMParser().parseFromString(html, 'text/html')
+  // in document order, so a tag directly before this one is text by now; only text in the same element is matched along
+  const textOf = (node: Node | null) => (node?.nodeType === Node.TEXT_NODE ? (node.textContent ?? '') : '')
   doc.querySelectorAll('span[data-type="mention"]').forEach((span) => {
-    span.replaceWith(doc.createTextNode(`@${span.getAttribute('data-label') ?? ''}`))
+    const name = span.getAttribute('data-label') ?? ''
+    span.replaceWith(doc.createTextNode(mentionToText(name, textOf(span.previousSibling), textOf(span.nextSibling))))
   })
   return doc.body.innerHTML
 }
