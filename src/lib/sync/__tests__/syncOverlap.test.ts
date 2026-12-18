@@ -136,6 +136,8 @@ interface Scenario {
   save: (id: string, value: string) => Promise<void>;
   push: (id: string, value: string) => Promise<unknown>;
   upsertOne: (value: string, updatedAt: string) => Promise<boolean>;
+  /** Failed opportunities are sent again at every sync; the other kinds wait until they are saved again. */
+  afterNextSync: 'synced' | 'error';
 }
 const activity = (subject: string, over: Partial<Activity> = {}) => createActivity({ ...base, subject, ...over });
 const followUp = (title: string, over: Partial<FollowUp> = {}) => createFollowUp({ ...base, title, ...over });
@@ -149,6 +151,7 @@ const scenarios: Scenario[] = [
     save: (id, v) => updateActivity(activity(v, { id })),
     push: (id, v) => directPushActivity(activity(v, { id })),
     upsertOne: (v, updatedAt) => upsertPulledActivity(activity(v, { updatedAt })),
+    afterNextSync: 'error',
   },
   {
     kind: 'followup', table: 'follow_ups', deleteType: 'task', column: 'title',
@@ -156,6 +159,7 @@ const scenarios: Scenario[] = [
     save: (id, v) => updateFollowUp(followUp(v, { id })),
     push: (id, v) => directPushFollowUp(followUp(v, { id })),
     upsertOne: (v, updatedAt) => upsertPulledFollowUp(followUp(v, { updatedAt })),
+    afterNextSync: 'error',
   },
   {
     kind: 'contact', table: 'contacts', deleteType: 'contact', column: 'job_title',
@@ -163,6 +167,7 @@ const scenarios: Scenario[] = [
     save: (id, v) => upsertContact(contact(v, { id, syncStatus: 'pending', updatedAt: new Date().toISOString() })),
     push: (id, v) => directPushContact(contact(v, { id })),
     upsertOne: (v, updatedAt) => upsertContactBulk(contact(v, { updatedAt })),
+    afterNextSync: 'error',
   },
   {
     kind: 'opportunity', table: 'opportunities', deleteType: 'opportunity', column: 'subject',
@@ -170,6 +175,7 @@ const scenarios: Scenario[] = [
     save: (id, v) => updateOpportunity(opportunity(v, { id })),
     push: (id, v) => directPushOpportunity(opportunity(v, { id })),
     upsertOne: (v, updatedAt) => upsertPulledOpportunity(opportunity(v, { updatedAt })),
+    afterNextSync: 'synced',
   },
 ];
 
@@ -207,7 +213,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, column, make, save, push, upsertOne }) => {
+describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, column, make, save, push, upsertOne, afterNextSync }) => {
   const onServer = (value: string, time: string) => {
     dynamics.records = [{ kind, record: make(value, iso(time)) }];
   };
@@ -258,14 +264,25 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, 
     expect(rows()).toEqual([{ value: 'colleague again', status: 'synced' }]);
   });
 
+  it('is sent again by itself after a rejection only when it is an opportunity', async () => {
+    await failedEdit();
+    dynamics.rejectsPush = false;
+    await sync('10:32');
+    expect(rows()).toEqual([{ value: 'my edit', status: afterNextSync }]);
+    expect(Object.values(dynamics.records[0].record).includes('my edit')).toBe(afterNextSync === 'synced');
+  });
+
   it('leaves a record that never reached Dynamics alone', async () => {
     onServer('created here', '10:00');
     await sync('10:02');
     sqlite.exec(`UPDATE ${table} SET id = 'local', remote_id = NULL, sync_status = 'error'`);
     onServer('server', '10:10');
-    await sync('10:32');
+    await sync('10:31', false);
     expect(rows()).toHaveLength(2);
     expect(rows()).toContainEqual({ value: 'created here', status: 'error' });
+    await sync('10:32');
+    expect(rows()).toHaveLength(2);
+    expect(rows()).toContainEqual({ value: 'created here', status: afterNextSync });
   });
 
   it('keeps a record deleted here away when it changed after the last sync', async () => {

@@ -12,6 +12,9 @@ import {
   updateOpportunity,
   bulkUpsertOpportunities,
   upsertPulledOpportunity,
+  queryPendingOpportunities,
+  queryPendingOpportunitiesForSync,
+  countPendingOpportunities,
 } from '@/lib/db/queries/opportunities';
 import { createOpportunity } from '@/__tests__/mocks/factories';
 
@@ -124,5 +127,32 @@ describe('opportunity writes keep params aligned with columns', () => {
     const [sql, params] = execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('UPDATE opportunities');
     expectUpdateAligned(sql, params);
+  });
+});
+
+describe('opportunities whose push failed', () => {
+  beforeEach(() => {
+    select.mockReset();
+    execute.mockReset();
+    select.mockResolvedValue([]);
+  });
+
+  it.each([
+    ['retried', queryPendingOpportunities],
+    ['listed on the Sync page', queryPendingOpportunitiesForSync],
+    ['counted as pending', countPendingOpportunities],
+  ])('are still %s', async (_label, query) => {
+    await query();
+    expect(select.mock.calls[0][0]).toMatch(/sync_status IN \('pending', ?'error'\)/);
+  });
+
+  it('are not overwritten by a pull', async () => {
+    const state = new Map([[opp.remoteId!, { localId: opp.id, syncStatus: 'error', updatedAt: opp.updatedAt }]]);
+    const result = await bulkUpsertOpportunities([opp], new Set([opp.customerId]), new Set(), state);
+    expect(result.skipped).toBe(1);
+
+    select.mockResolvedValueOnce([{ id: opp.id, sync_status: 'error' }]);
+    expect(await upsertPulledOpportunity(opp)).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
   });
 });

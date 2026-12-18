@@ -34,7 +34,8 @@ export interface OpportunityOptionValues {
 }
 
 export interface OpportunityLookupValues {
-  primaryVendorId: string | null;
+  /** Every vendor with the chosen name; business units each have their own copy. */
+  primaryVendorIds: string[];
   serviceNameId: string | null;
   countryId: string | null;
   currencyId: string | null;
@@ -910,6 +911,73 @@ class RealD365Adapter implements ID365Adapter {
     return resolvedId;
   }
 
+  /**
+   * D365 checks AppendTo rights on every lookup in a PATCH, even when its value is unchanged,
+   * and server-side logic can run for any column present in the request. So updates send only real changes.
+   */
+  private async dropUnchangedOpportunityFields(
+    token: string,
+    opportunity: Opportunity,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const columns = Object.keys(body).filter((key) => !key.endsWith('@odata.bind'));
+    const select = [
+      ...columns,
+      '_parentaccountid_value', '_parentcontactid_value',
+      '_im360_primaryvendorid_value', '_im360_primaryvendor_value',
+      '_im360_servicename1_value', '_im360_country_value', '_transactioncurrencyid_value',
+      '_im360_secondaryowner_value',
+    ].join(',');
+    const res = await fetch(`${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})?$select=${select}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'OData-MaxVersion': '4.0',
+        'OData-Version': '4.0',
+        Accept: 'application/json',
+        Prefer: 'odata.include-annotations="OData.Community.Display.V1.FormattedValue"',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`D365 read opportunity failed ${res.status}: ${await res.text()}`);
+    }
+    const current = (await res.json()) as D365Opportunity;
+
+    const currentColumns = new Map<string, unknown>(Object.entries(current));
+    for (const column of columns) {
+      const next = body[column];
+      // An unset D365 boolean is shown as "no" in the app, so it is not a change.
+      const currentValue = currentColumns.get(column) ?? (next === false ? false : '');
+      if (String(currentValue).replace(/T00:00:00Z$/, '') === String(next)) delete body[column];
+    }
+
+    const currentIds: Record<string, string | null | undefined> = {
+      'parentaccountid@odata.bind': current._parentaccountid_value,
+      'parentcontactid@odata.bind': current._parentcontactid_value,
+      'im360_primaryvendorid@odata.bind': current._im360_primaryvendorid_value ?? current._im360_primaryvendor_value,
+      'im360_ServiceName1@odata.bind': current._im360_servicename1_value,
+      'im360_Country@odata.bind': current._im360_country_value,
+      'transactioncurrencyid@odata.bind': current._transactioncurrencyid_value,
+      'im360_SecondaryOwner@odata.bind': current._im360_secondaryowner_value,
+    };
+    for (const [key, currentId] of Object.entries(currentIds)) {
+      const bind = body[key];
+      const nextId = typeof bind === 'string' ? bind.slice(bind.indexOf('(') + 1, -1) : null;
+      if ((nextId?.toLowerCase() ?? null) === (currentId?.toLowerCase() ?? null)) delete body[key];
+    }
+
+    // Ids are resolved by name, so a duplicate name can yield a different id for the same record.
+    const currentVendor =
+      current['_im360_primaryvendorid_value@OData.Community.Display.V1.FormattedValue']
+      ?? current['_im360_primaryvendor_value@OData.Community.Display.V1.FormattedValue'];
+    if (currentVendor && currentVendor.toLowerCase() === opportunity.primaryVendor?.toLowerCase()) {
+      delete body['im360_primaryvendorid@odata.bind'];
+    }
+    const currentService = current['_im360_servicename1_value@OData.Community.Display.V1.FormattedValue'];
+    if (currentService && currentService.toLowerCase() === opportunity.serviceName?.toLowerCase()) {
+      delete body['im360_ServiceName1@odata.bind'];
+    }
+  }
+
   async pushOpportunity(
     token: string,
     opportunity: Opportunity,
@@ -966,8 +1034,9 @@ class RealD365Adapter implements ID365Adapter {
     if (opportunity.competitiveWinback) body.im360_competitivewinback = opportunity.competitiveWinback;
 
     // Lookups
-    if (lookupValues.primaryVendorId) {
-      body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${lookupValues.primaryVendorId})`;
+    const vendorIds = lookupValues.primaryVendorIds;
+    if (vendorIds.length > 0) {
+      body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${vendorIds[0]})`;
     }
     if (lookupValues.serviceNameId) {
       body['im360_ServiceName1@odata.bind'] = `/im360_servicenames(${lookupValues.serviceNameId})`;
@@ -985,30 +1054,50 @@ class RealD365Adapter implements ID365Adapter {
       body['im360_SecondaryOwner@odata.bind'] = null;
     }
 
+    if (isUpdate) await this.dropUnchangedOpportunityFields(token, opportunity, body);
+    const sentFields = Object.keys(body);
+
     const endpoint = isUpdate
       ? `${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})`
       : `${this.baseUrl}/api/data/v9.2/opportunities`;
 
-    const res = await fetch(endpoint, {
-      method: isUpdate ? 'PATCH' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'OData-MaxVersion': '4.0',
-        'OData-Version': '4.0',
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(body),
-    });
+    let resolvedId = opportunity.remoteId ?? '';
+    if (sentFields.length > 0) {
+      const write = () => fetch(endpoint, {
+        method: isUpdate ? 'PATCH' : 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'OData-MaxVersion': '4.0',
+          'OData-Version': '4.0',
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify(body),
+      });
 
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`D365 push opportunity failed ${res.status}: ${text}`);
+      let res = await write();
+      let errorText = res.ok ? '' : await res.text();
+      let vendorsTried = 1;
+      // Users can only link their own business unit's copy of a vendor; D365 rejects the others by id.
+      while (
+        'im360_primaryvendorid@odata.bind' in body
+        && vendorsTried < vendorIds.length
+        && res.status === 403
+        && errorText.includes('AppendToAccess')
+        && errorText.toLowerCase().includes(vendorIds[vendorsTried - 1].toLowerCase())
+      ) {
+        body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${vendorIds[vendorsTried]})`;
+        vendorsTried++;
+        res = await write();
+        errorText = res.ok ? '' : await res.text();
+      }
+
+      if (!res.ok) {
+        const tried = vendorsTried > 1 ? ` [vendors tried: ${vendorsTried}]` : '';
+        throw new Error(`D365 push opportunity failed ${res.status}: ${errorText} [sent: ${sentFields.join(', ')}]${tried}`);
+      }
+      if (!isUpdate) resolvedId = parseEntityIdHeader(res.headers.get('OData-EntityId'));
     }
-
-    const resolvedId = isUpdate
-      ? opportunity.remoteId!
-      : parseEntityIdHeader(res.headers.get('OData-EntityId'));
 
     // Close-as-won/lost flow: D365 rejects PATCH on statecode for opportunities — must use
     // the dedicated WinOpportunity/LoseOpportunity actions, which take the close activity inline
