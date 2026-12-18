@@ -4,11 +4,12 @@ import { d365Request } from '@/lib/auth/msalConfig';
 import { getD365Adapter } from '@/lib/sync/d365Adapter';
 import { markActivitySynced } from '@/lib/db/queries/activities';
 import { markFollowUpSynced } from '@/lib/db/queries/followups';
-import { markOpportunitySynced } from '@/lib/db/queries/opportunities';
+import { markOpportunitySynced, queryOpportunityRemoteId } from '@/lib/db/queries/opportunities';
 import { markContactSynced, queryContactPushInfo } from '@/lib/db/queries/contacts';
 import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
 import { queryOptionSetValue } from '@/lib/db/queries/optionSets';
-import { queryLookupTableId } from '@/lib/db/queries/lookupTables';
+import { queryLookupTableIds } from '@/lib/db/queries/lookupTables';
+import type { LookupTableKey } from '@/types/lookupTable';
 import type { Activity, Contact, FollowUp, Opportunity } from '@/types/entities';
 import type { OpportunityOptionValues, OpportunityLookupValues, AccountCloudOwners, AccountVendorIds } from '@/lib/sync/d365Adapter';
 
@@ -165,16 +166,27 @@ export async function resolveOpportunityOptionValues(opportunity: Opportunity): 
   };
 }
 
+async function findIds(key: LookupTableKey, label: string): Promise<string[]> {
+  const ids = await queryLookupTableIds(key, label);
+  if (ids.length === 0) console.error(`[sync] No ${key} record matches this name, so it is not sent:`, label);
+  return ids;
+}
+
 export async function resolveOpportunityLookupValues(opportunity: Opportunity): Promise<OpportunityLookupValues> {
   const lookup = (key: 'opportunity.primaryvendor' | 'opportunity.servicename' | 'opportunity.country' | 'opportunity.currency', label: string | null | undefined) =>
-    label ? queryLookupTableId(key, label) : Promise.resolve(null);
-  const [primaryVendorId, serviceNameId, countryId, currencyId] = await Promise.all([
+    label ? findIds(key, label) : Promise.resolve([]);
+  const [primaryVendorIds, serviceNameIds, countryIds, currencyIds] = await Promise.all([
     lookup('opportunity.primaryvendor', opportunity.primaryVendor),
     lookup('opportunity.servicename', opportunity.serviceName),
     lookup('opportunity.country', opportunity.country),
     lookup('opportunity.currency', opportunity.currency),
   ]);
-  return { primaryVendorId, serviceNameId, countryId, currencyId };
+  return {
+    primaryVendorIds,
+    serviceNameId: serviceNameIds[0] ?? null,
+    countryId: countryIds[0] ?? null,
+    currencyId: currencyIds[0] ?? null,
+  };
 }
 
 export async function directPushOpportunity(
@@ -187,7 +199,9 @@ export async function directPushOpportunity(
       resolveOpportunityLookupValues(opportunity),
       opportunity.contactId ? queryContactPushInfo(opportunity.contactId) : Promise.resolve(null),
     ]);
-    return adapter.pushOpportunity(token, opportunity, optionValues, lookupValues, contactInfo?.remoteId ?? null);
+    // The caller's copy can predate a background sync that already created it in D365.
+    const remoteId = opportunity.remoteId ?? await queryOpportunityRemoteId(opportunity.id);
+    return adapter.pushOpportunity(token, { ...opportunity, remoteId }, optionValues, lookupValues, contactInfo?.remoteId ?? null);
   });
 
   if (result.success) {

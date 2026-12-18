@@ -218,10 +218,17 @@ export async function deleteOpportunity(id: string): Promise<{ remoteId: string 
   return null;
 }
 
+export async function queryOpportunityRemoteId(id: string): Promise<string | null> {
+  const db = await getDb();
+  const rows = await db.select<{ remote_id: string | null }[]>(`SELECT remote_id FROM opportunities WHERE id=$1`, [id]);
+  return rows[0]?.remote_id ?? null;
+}
+
+/** Includes opportunities whose last push failed, so they are retried instead of staying local forever. */
 export async function queryPendingOpportunities(): Promise<Opportunity[]> {
   const db = await getDb();
   const rows = await db.select<OpportunityRow[]>(
-    `SELECT * FROM opportunities WHERE sync_status = 'pending' ORDER BY created_at`
+    `SELECT * FROM opportunities WHERE sync_status IN ('pending', 'error') ORDER BY created_at`
   );
   return rows.map(rowToOpportunity);
 }
@@ -229,7 +236,7 @@ export async function queryPendingOpportunities(): Promise<Opportunity[]> {
 export async function countPendingOpportunities(): Promise<number> {
   const db = await getDb();
   const rows = await db.select<{ count: number }[]>(
-    `SELECT COUNT(*) as count FROM opportunities WHERE sync_status = 'pending'`
+    `SELECT COUNT(*) as count FROM opportunities WHERE sync_status IN ('pending', 'error')`
   );
   return rows[0]?.count ?? 0;
 }
@@ -253,7 +260,7 @@ export async function queryPendingOpportunitiesForSync(): Promise<PendingOpportu
             o.subject, o.stage, o.primary_vendor as primaryVendor,
             o.estimated_revenue as estimatedRevenue, o.currency, o.created_at as createdAt
      FROM opportunities o LEFT JOIN customers c ON c.id = o.customer_id
-     WHERE o.sync_status = 'pending' ORDER BY o.created_at ASC`
+     WHERE o.sync_status IN ('pending', 'error') ORDER BY o.created_at ASC`
   );
 }
 
@@ -331,7 +338,7 @@ export async function bulkUpsertOpportunities(
     const mapped: Opportunity = contactId !== opp.contactId ? { ...opp, contactId } : opp;
     const prev = opp.remoteId ? existing.get(opp.remoteId) : undefined;
     if (prev) {
-      if (prev.syncStatus === 'pending') { skipped++; continue; }
+      if (prev.syncStatus !== 'synced') { skipped++; continue; }
       toUpdate.push({ opp: mapped, localId: prev.localId });
     } else {
       toInsert.push(mapped);
@@ -462,7 +469,7 @@ export async function upsertPulledOpportunity(opp: Opportunity): Promise<boolean
     `SELECT id, sync_status FROM opportunities WHERE remote_id = $1`,
     [opp.remoteId]
   );
-  if (existing.length > 0 && existing[0].sync_status === 'pending') return false;
+  if (existing.length > 0 && existing[0].sync_status !== 'synced') return false;
 
   const customerExists = await db.select<{ id: string }[]>(
     `SELECT id FROM customers WHERE id = $1`,

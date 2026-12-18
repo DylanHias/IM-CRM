@@ -33,7 +33,8 @@ export interface OpportunityOptionValues {
 }
 
 export interface OpportunityLookupValues {
-  primaryVendorId: string | null;
+  /** Every vendor with the chosen name; business units each have their own copy. */
+  primaryVendorIds: string[];
   serviceNameId: string | null;
   countryId: string | null;
   currencyId: string | null;
@@ -1020,8 +1021,9 @@ class RealD365Adapter implements ID365Adapter {
     if (opportunity.competitiveWinback) body.im360_competitivewinback = opportunity.competitiveWinback;
 
     // Lookups
-    if (lookupValues.primaryVendorId) {
-      body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${lookupValues.primaryVendorId})`;
+    const vendorIds = lookupValues.primaryVendorIds;
+    if (vendorIds.length > 0) {
+      body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${vendorIds[0]})`;
     }
     if (lookupValues.serviceNameId) {
       body['im360_ServiceName1@odata.bind'] = `/im360_servicenames(${lookupValues.serviceNameId})`;
@@ -1048,7 +1050,7 @@ class RealD365Adapter implements ID365Adapter {
 
     let resolvedId = opportunity.remoteId ?? '';
     if (sentFields.length > 0) {
-      const res = await fetch(endpoint, {
+      const write = () => fetch(endpoint, {
         method: isUpdate ? 'PATCH' : 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -1060,9 +1062,26 @@ class RealD365Adapter implements ID365Adapter {
         body: JSON.stringify(body),
       });
 
+      let res = await write();
+      let errorText = res.ok ? '' : await res.text();
+      let vendorsTried = 1;
+      // Users can only link their own business unit's copy of a vendor; D365 rejects the others by id.
+      while (
+        'im360_primaryvendorid@odata.bind' in body
+        && vendorsTried < vendorIds.length
+        && res.status === 403
+        && errorText.includes('AppendToAccess')
+        && errorText.toLowerCase().includes(vendorIds[vendorsTried - 1].toLowerCase())
+      ) {
+        body['im360_primaryvendorid@odata.bind'] = `/im360_vendors(${vendorIds[vendorsTried]})`;
+        vendorsTried++;
+        res = await write();
+        errorText = res.ok ? '' : await res.text();
+      }
+
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`D365 push opportunity failed ${res.status}: ${text} [sent: ${sentFields.join(', ')}]`);
+        const tried = vendorsTried > 1 ? ` [vendors tried: ${vendorsTried}]` : '';
+        throw new Error(`D365 push opportunity failed ${res.status}: ${errorText} [sent: ${sentFields.join(', ')}]${tried}`);
       }
       if (!isUpdate) resolvedId = parseEntityIdHeader(res.headers.get('OData-EntityId'));
     }

@@ -59,7 +59,7 @@ describe('d365Adapter', () => {
       singleOrCrossSell: null, awsPartnerType: null, awsServiceType: null, apnTagging: null,
       endUserType: null, supportType: null, migrationType: null, publicSectorSegment: null,
     };
-    const lookups = { primaryVendorId: 'vendor-1', serviceNameId: 'service-1', countryId: 'country-1', currencyId: 'currency-1' };
+    const lookups = { primaryVendorIds: ['vendor-1'], serviceNameId: 'service-1', countryId: 'country-1', currencyId: 'currency-1' };
     const current = {
       _parentaccountid_value: 'ACCOUNT-1',
       _parentcontactid_value: 'contact-1',
@@ -104,7 +104,7 @@ describe('d365Adapter', () => {
     });
 
     it('sends only the lookup that changed', async () => {
-      const { body, binds } = await push({}, { ...lookups, primaryVendorId: 'vendor-2' });
+      const { body, binds } = await push({}, { ...lookups, primaryVendorIds: ['vendor-2'] });
       expect(binds).toEqual(['im360_primaryvendorid@odata.bind']);
       expect(body['im360_primaryvendorid@odata.bind']).toBe('/im360_vendors(vendor-2)');
     });
@@ -112,7 +112,7 @@ describe('d365Adapter', () => {
     it('keeps the vendor when a same-named one resolves to another id', async () => {
       const { binds } = await push({
         remote: { ...current, '_im360_primaryvendorid_value@OData.Community.Display.V1.FormattedValue': 'AWS - Consolidated' },
-      }, { ...lookups, primaryVendorId: 'vendor-duplicate' });
+      }, { ...lookups, primaryVendorIds: ['vendor-duplicate'] });
       expect(binds).toEqual([]);
     });
 
@@ -159,6 +159,43 @@ describe('d365Adapter', () => {
 
     it('names the sent fields when D365 rejects the update', async () => {
       await expect(push({ writeStatus: 403 })).rejects.toThrow(/failed 403: .*\[sent: .*estimatedclosedate/);
+    });
+
+    describe('when several vendors share the name', () => {
+      const pushNew = async (primaryVendorIds: string[], linkable: string, deny = 'AppendToAccess') => {
+        process.env.NEXT_PUBLIC_D365_BASE_URL = 'https://d365.example.com';
+        const tried: string[] = [];
+        vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+          const vendor = /im360_vendors\((.+?)\)/.exec(String(init?.body))?.[1] ?? '';
+          tried.push(vendor);
+          return vendor === linkable
+            ? new Response(null, { status: 204, headers: { 'OData-EntityId': 'https://d365.example.com/opportunities(new-opp)' } })
+            : new Response(`user does not have ${deny} right(s) for record with id ${vendor.toLowerCase()} of entity Vendor`, { status: 403 });
+        }));
+        const { getD365Adapter } = await import('../d365Adapter');
+        const { createOpportunity } = await import('@/__tests__/mocks/factories');
+        const opportunity = createOpportunity({ remoteId: null, status: 'Open', contactId: null, primaryVendor: 'MICROSOFT - AZURE' });
+        const result = getD365Adapter().pushOpportunity('token', opportunity, options, { ...lookups, primaryVendorIds }, null);
+        return { result, tried };
+      };
+
+      it('creates with the first one the user may link', async () => {
+        const { result, tried } = await pushNew(['Vendor-A', 'vendor-b', 'vendor-c'], 'vendor-b');
+        await expect(result).resolves.toBe('new-opp');
+        expect(tried).toEqual(['Vendor-A', 'vendor-b']);
+      });
+
+      it('fails when the user may link none of them', async () => {
+        const { result, tried } = await pushNew(['vendor-a', 'vendor-b'], 'none');
+        await expect(result).rejects.toThrow(/failed 403: .*vendor-b.*\[vendors tried: 2\]/);
+        expect(tried).toEqual(['vendor-a', 'vendor-b']);
+      });
+
+      it('does not try another vendor for an unrelated error', async () => {
+        const { result, tried } = await pushNew(['vendor-a', 'vendor-b'], 'none', 'CreateAccess');
+        await expect(result).rejects.toThrow('failed 403');
+        expect(tried).toEqual(['vendor-a']);
+      });
     });
 
     it('sends every lookup on create without reading first', async () => {

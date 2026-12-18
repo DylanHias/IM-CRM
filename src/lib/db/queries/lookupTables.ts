@@ -28,16 +28,17 @@ export async function queryLookupTable(key: LookupTableKey): Promise<LookupTable
   return rows.map((r) => ({ remoteId: r.remote_id, label: r.label }));
 }
 
-export async function queryLookupTableId(
+/** D365 allows several records with the same name, so a label can match more than one id. */
+export async function queryLookupTableIds(
   key: LookupTableKey,
   label: string,
-): Promise<string | null> {
+): Promise<string[]> {
   const db = await getDb();
   const rows = await db.select<{ remote_id: string }[]>(
-    `SELECT remote_id FROM lookup_tables WHERE table_key=$1 AND label=$2 COLLATE NOCASE LIMIT 1`,
+    `SELECT remote_id FROM lookup_tables WHERE table_key=$1 AND label=$2 COLLATE NOCASE ORDER BY rowid`,
     [key, label],
   );
-  return rows[0]?.remote_id ?? null;
+  return rows.map((r) => r.remote_id);
 }
 
 export async function queryAllLookupTables(): Promise<Record<string, LookupTableItem[]>> {
