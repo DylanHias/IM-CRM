@@ -1170,6 +1170,10 @@ class RealD365Adapter implements ID365Adapter {
       },
       body: JSON.stringify({ statecode: 1, statuscode: 2 }),
     });
+    if (res.status === 403) {
+      console.warn(`[sync] Cannot deactivate contacts(${remoteId}) — record owned by another user, skipping`);
+      return;
+    }
     if (!res.ok && res.status !== 404) {
       const text = await res.text();
       throw new Error(`D365 deactivate contact failed ${res.status}: ${text}`);

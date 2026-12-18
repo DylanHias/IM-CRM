@@ -26,10 +26,12 @@ interface FakeDynamics {
   records: ServerRecord[];
   rejectsPush: boolean;
   failsFetch: boolean;
+  /** The HTTP status a delete gets; 204 removes the record. */
+  deleteStatus: number;
   /** Runs once the records of `kind` are read but not yet delivered, as in a slow fetch. */
   duringFetch: { kind: Kind; run: () => void } | null;
 }
-const healthy: FakeDynamics = { records: [], rejectsPush: false, failsFetch: false, duringFetch: null };
+const healthy: FakeDynamics = { records: [], rejectsPush: false, failsFetch: false, deleteStatus: 204, duringFetch: null };
 const dynamics: FakeDynamics = { ...healthy };
 const notify = vi.fn();
 
@@ -57,7 +59,8 @@ vi.mock('@/lib/sync/d365UserAdapter', () => ({
   fetchCloudBeluxSalesUserIds: async () => new Set(),
   fetchBelgiumTeamUsers: async () => [],
 }));
-vi.mock('@/lib/sync/d365Adapter', () => {
+vi.mock('@/lib/sync/d365Adapter', async (original) => {
+  const { getD365Adapter: realAdapter } = await original<typeof import('@/lib/sync/d365Adapter')>();
   const pull = async (kind: Kind, since?: string) => {
     if (dynamics.failsFetch) throw new Error('503');
     const found = dynamics.records
@@ -69,9 +72,6 @@ vi.mock('@/lib/sync/d365Adapter', () => {
   };
   const pullActivities = async (types: ActivityType[], since?: string) =>
     (await pull('activity', since)).filter((r) => 'type' in r && types.includes(r.type));
-  const remove = async (_token: string, remoteId: string) => {
-    dynamics.records = dynamics.records.filter((r) => r.record.remoteId !== remoteId);
-  };
   const push = (kind: Kind) => async (_token: string, record: Entity) => {
     if (dynamics.rejectsPush) throw new Error('400');
     const stored = { kind, record: { ...record, updatedAt: new Date().toISOString() } };
@@ -94,10 +94,11 @@ vi.mock('@/lib/sync/d365Adapter', () => {
       pushActivity: push('activity'),
       pushFollowUp: push('followup'),
       pushOpportunity: push('opportunity'),
-      deleteContact: remove,
-      deleteActivity: remove,
-      deleteFollowUp: remove,
-      deleteOpportunity: remove,
+      // the real deletes, answered by fetchFromDynamics
+      deleteContact: (t: string, id: string) => realAdapter().deleteContact(t, id),
+      deleteActivity: (t: string, id: string, type: string) => realAdapter().deleteActivity(t, id, type),
+      deleteFollowUp: (t: string, id: string) => realAdapter().deleteFollowUp(t, id),
+      deleteOpportunity: (t: string, id: string) => realAdapter().deleteOpportunity(t, id),
     }),
   };
 });
@@ -113,6 +114,12 @@ import { updateOpportunity, upsertPulledOpportunity } from '@/lib/db/queries/opp
 import { directPushActivity, directPushContact, directPushFollowUp, directPushOpportunity } from '@/lib/sync/directPushService';
 import { resetSyncWatermark, runFullSync } from '@/lib/sync/syncService';
 import { useSyncStore } from '@/store/syncStore';
+
+const fetchFromDynamics = async (url: string) => {
+  if (dynamics.deleteStatus !== 204) return new Response('refused', { status: dynamics.deleteStatus });
+  dynamics.records = dynamics.records.filter((r) => !url.endsWith(`(${r.record.remoteId})`));
+  return new Response(null, { status: 204 });
+};
 
 const iso = (time: string) => `2026-12-18T${time}:00.000Z`;
 const clock = (time: string) => vi.setSystemTime(new Date(iso(time)));
@@ -188,11 +195,15 @@ beforeEach(async () => {
     DELETE FROM app_settings WHERE key = 'last_d365_sync_finished';
     INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mentions_initialized', '1');
     UPDATE app_settings SET value = '${iso('09:30')}' WHERE key = 'last_d365_sync'`);
+  vi.stubEnv('NEXT_PUBLIC_D365_BASE_URL', 'https://d365.example.com');
+  vi.stubGlobal('fetch', fetchFromDynamics);
   Object.assign(dynamics, healthy);
   notify.mockReset();
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -265,6 +276,36 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, 
     expect(dynamics.records).toEqual([]);
     await sync('11:02');
     expect(rows()).toEqual([]);
+  });
+
+  const queued = () => sqlite.prepare('SELECT remote_id AS id FROM pending_deletes').all().map((r) => r.id);
+
+  it.each([
+    ['stops retrying a delete Dynamics refuses, so the record comes back', 403, [], [{ value: 'server', status: 'synced' }]],
+    ['keeps retrying a delete that fails for another reason, so the record stays away', 500, ['r1'], []],
+  ])('%s', async (_name, status, queue, pulledAgain) => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    sqlite.exec(`DELETE FROM ${table}`);
+    await insertPendingDelete(deleteType, 'r1');
+    dynamics.deleteStatus = status;
+    await sync('10:04');
+    expect(queued()).toEqual(queue);
+    expect(rows()).toEqual([]);
+    await sync('10:05');
+    expect(queued()).toEqual(queue);
+    expect(rows()).toEqual(pulledAgain);
+  });
+
+  it('clears a refused delete left in the queue by an older version; the record returns when it changes', async () => {
+    onServer('server', '08:00');
+    await insertPendingDelete(deleteType, 'r1');
+    dynamics.deleteStatus = 403;
+    await sync('10:32');
+    expect(queued()).toEqual([]);
+    onServer('colleague', '10:40');
+    await sync('11:02');
+    expect(rows()).toEqual([{ value: 'colleague', status: 'synced' }]);
   });
 
   it('still pulls a record when the queued delete is for another type or id', async () => {

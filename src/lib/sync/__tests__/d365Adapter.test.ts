@@ -264,3 +264,32 @@ describe('last editor on pulled records', () => {
     });
   });
 });
+
+describe('deactivating a contact', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('NEXT_PUBLIC_D365_BASE_URL', 'https://d365.example.com');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  const deactivate = async (status: number) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('refused', { status })));
+    const { getD365Adapter } = await import('../d365Adapter');
+    return getD365Adapter().deleteContact('t', 'p1');
+  };
+
+  it('is finished when Dynamics refuses it, and says so in the log', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(deactivate(403)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('contacts(p1)'));
+  });
+
+  it.each([400, 401, 500])('rejects on %i', async (status) => {
+    await expect(deactivate(status)).rejects.toThrow(`deactivate contact failed ${status}`);
+  });
+});
