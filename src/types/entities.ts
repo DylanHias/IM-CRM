@@ -86,6 +86,9 @@ export interface Activity {
   source: ActivitySource;
   createdAt: string;
   updatedAt: string;
+  /** Last editor in Dynamics; only set on freshly pulled records, never stored. */
+  modifiedById?: string | null;
+  modifiedByName?: string | null;
 }
 
 export type FollowUpSource = 'local' | 'd365';
@@ -141,6 +144,9 @@ export interface Opportunity {
   createdByName: string;
   createdAt: string;
   updatedAt: string;
+  /** Last editor in Dynamics; only set on freshly pulled records, never stored. */
+  modifiedById?: string | null;
+  modifiedByName?: string | null;
   singleOrCrossSell: string | null;
   estimatedMRR: number | null;
   estimatedMargin: number | null;

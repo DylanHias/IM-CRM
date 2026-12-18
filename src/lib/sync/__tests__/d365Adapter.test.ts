@@ -210,3 +210,57 @@ describe('mentions through Dynamics', () => {
     });
   });
 });
+
+describe('last editor on pulled records', () => {
+  type ID365AdapterLike = ReturnType<typeof import('../d365Adapter').getD365Adapter>;
+  const customerId = 'cust-1';
+  const originalEnv = { ...process.env };
+  const editedBy = {
+    _modifiedby_value: 'u-9',
+    '_modifiedby_value@OData.Community.Display.V1.FormattedValue': 'Ait Hamou, Warda',
+  };
+  const base = { subject: 's', _im360_account_value: customerId, statecode: 1, createdon: 'x', modifiedon: 'x' };
+  const fetchers = [
+    { name: 'call', record: { activityid: 'a1', ...base }, run: (a: ID365AdapterLike) => a.fetchPhoneCalls('t', new Set([customerId])) },
+    { name: 'meeting', record: { activityid: 'a1', ...base }, run: (a: ID365AdapterLike) => a.fetchAppointments('t', new Set([customerId])) },
+    { name: 'note', record: { annotationid: 'n1', subject: 's', _objectid_value: customerId, createdon: 'x', modifiedon: 'x' }, run: (a: ID365AdapterLike) => a.fetchAnnotations('t', new Set([customerId])) },
+    { name: 'opportunity', record: { opportunityid: 'o1', name: 'n', statecode: 0, _parentaccountid_value: customerId, createdon: 'x', modifiedon: 'x' }, run: (a: ID365AdapterLike) => a.fetchOpportunities('t', new Set([customerId]), new Set(['owner-1'])) },
+  ];
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env = { ...originalEnv, NEXT_PUBLIC_D365_BASE_URL: 'https://d365.example.com' };
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    process.env = originalEnv;
+  });
+
+  const pullWithUrl = async (run: (a: ID365AdapterLike) => Promise<Array<Record<string, unknown>>>, record: Record<string, unknown>) => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ value: [record] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { getD365Adapter } = await import('../d365Adapter');
+    const [mapped] = await run(getD365Adapter());
+    return { mapped, url: decodeURIComponent(fetchMock.mock.calls[0][0]) };
+  };
+
+  describe.each(fetchers)('$name', ({ record, run }) => {
+    it('asks Dynamics for the last editor', async () => {
+      const { url } = await pullWithUrl(run as never, record);
+      expect(url).toMatch(/\$select=[^&]*_modifiedby_value/);
+    });
+
+    it('maps the last editor, flipping "Last, First"', async () => {
+      const { mapped } = await pullWithUrl(run as never, { ...record, ...editedBy });
+      expect(mapped.modifiedById).toBe('u-9');
+      expect(mapped.modifiedByName).toBe('Warda Ait Hamou');
+    });
+
+    it('maps an absent last editor to null', async () => {
+      const { mapped } = await pullWithUrl(run as never, record);
+      expect(mapped.modifiedById).toBeNull();
+      expect(mapped.modifiedByName).toBeNull();
+    });
+  });
+});

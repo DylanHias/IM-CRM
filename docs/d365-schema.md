@@ -89,6 +89,7 @@ All custom fields use the `im360_` prefix. OData API version: `v9.2`.
 | `createdon` | Created |
 | `statecode` | State (0=open, 1=completed, 2=cancelled) |
 | `modifiedon` | Last modified |
+| `_modifiedby_value` | Last editor system user ID, pull only; name via its FormattedValue annotation (not verified against live metadata) |
 
 ### Push Fields
 | Field | Description |
@@ -135,6 +136,7 @@ All custom fields use the `im360_` prefix. OData API version: `v9.2`.
 | `statecode` | State |
 | `createdon` | Created |
 | `modifiedon` | Last modified |
+| `_modifiedby_value` | Last editor system user ID, pull only; name via its FormattedValue annotation (not verified against live metadata) |
 
 ### Push Fields
 | Field | Description |
@@ -175,6 +177,7 @@ All custom fields use the `im360_` prefix. OData API version: `v9.2`.
 | `_ownerid_value` | Owner system user ID |
 | `createdon` | Created |
 | `modifiedon` | Last modified |
+| `_modifiedby_value` | Last editor system user ID, pull only; name via its FormattedValue annotation (not verified against live metadata) |
 
 ### Push Fields
 | Field | Description |
@@ -289,9 +292,10 @@ All custom fields use the `im360_` prefix. OData API version: `v9.2`.
 | `_parentcontactid_value` | Contact ID |
 | `_ownerid_value` | Owner system user ID |
 | `createdon` / `modifiedon` | Timestamps |
+| `_modifiedby_value` | Last editor system user ID, pull only; name via its FormattedValue annotation (not verified against live metadata) |
 
 ### Push Fields
-All pull fields above are pushed (when set). Lookups push as `@odata.bind` (see below). Close-as-won/lost issues two PATCHes after the create/update: first writes `actualvalue` / `actualclosedate` / `description`, then `statecode` + `statuscode` (status reason).
+All pull fields above except `_modifiedby_value` are pushed (when set). Lookups push as `@odata.bind` (see below). Close-as-won/lost issues two PATCHes after the create/update: first writes `actualvalue` / `actualclosedate` / `description`, then `statecode` + `statuscode` (status reason).
 
 ### Push OData Bindings
 | Binding | Target |

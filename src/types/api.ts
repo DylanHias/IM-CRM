@@ -67,6 +67,8 @@ export interface D365ODataResponse<T> {
 }
 
 export interface D365PhoneCall {
+  _modifiedby_value?: string | null;
+  '_modifiedby_value@OData.Community.Display.V1.FormattedValue'?: string;
   activityid: string;
   subject: string | null;
   description: string | null;
@@ -84,6 +86,8 @@ export interface D365PhoneCall {
 }
 
 export interface D365Appointment {
+  _modifiedby_value?: string | null;
+  '_modifiedby_value@OData.Community.Display.V1.FormattedValue'?: string;
   activityid: string;
   subject: string | null;
   description: string | null;
@@ -101,6 +105,8 @@ export interface D365Appointment {
 }
 
 export interface D365Annotation {
+  _modifiedby_value?: string | null;
+  '_modifiedby_value@OData.Community.Display.V1.FormattedValue'?: string;
   annotationid: string;
   subject: string | null;
   notetext: string | null;
@@ -140,6 +146,8 @@ export interface D365SystemUser {
 }
 
 export interface D365Opportunity {
+  _modifiedby_value?: string | null;
+  '_modifiedby_value@OData.Community.Display.V1.FormattedValue'?: string;
   opportunityid: string;
   im360_oppid: string | null;
   name: string | null;

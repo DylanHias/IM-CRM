@@ -4,6 +4,7 @@ import type {
   D365PhoneCall, D365Appointment, D365Annotation, D365Task, D365Opportunity,
 } from '@/types/api';
 import { v4 as uuidv4 } from 'uuid';
+import { formatDisplayName } from '@/lib/utils/nameUtils';
 import { EMPTY_OPP_EXTRA_FIELDS, getStatusReasonCode as getStatusReasonCodeForPush } from '@/lib/opportunityRules';
 import { OPTION_SET_FIELDS, type OptionSetFieldKey } from '@/lib/sync/optionSetConfig';
 import type { LookupTableItem, LookupTableKey } from '@/types/lookupTable';
@@ -215,6 +216,14 @@ function mapD365StateToActivityStatus(statecode: number): Activity['activityStat
   return 'completed';
 }
 
+function lastEditor(d365: {
+  _modifiedby_value?: string | null;
+  '_modifiedby_value@OData.Community.Display.V1.FormattedValue'?: string;
+}): { modifiedById: string | null; modifiedByName: string | null } {
+  const name = d365['_modifiedby_value@OData.Community.Display.V1.FormattedValue'];
+  return { modifiedById: d365._modifiedby_value ?? null, modifiedByName: name ? formatDisplayName(name) : null };
+}
+
 function mapD365PhoneCallToActivity(d365: D365PhoneCall, now: string): Activity {
   return {
     id: uuidv4(),
@@ -234,6 +243,7 @@ function mapD365PhoneCallToActivity(d365: D365PhoneCall, now: string): Activity 
     source: 'd365',
     createdAt: d365.createdon,
     updatedAt: d365.modifiedon,
+    ...lastEditor(d365),
   };
 }
 
@@ -258,6 +268,7 @@ function mapD365AppointmentToActivity(d365: D365Appointment, now: string): Activ
     source: 'd365',
     createdAt: d365.createdon,
     updatedAt: d365.modifiedon,
+    ...lastEditor(d365),
   };
 }
 
@@ -280,6 +291,7 @@ function mapD365AnnotationToActivity(d365: D365Annotation, now: string): Activit
     source: 'd365',
     createdAt: d365.createdon,
     updatedAt: d365.modifiedon,
+    ...lastEditor(d365),
   };
 }
 
@@ -419,6 +431,7 @@ function mapD365OpportunityToOpportunity(r: D365Opportunity, now: string): Oppor
     createdByName: r['_ownerid_value@OData.Community.Display.V1.FormattedValue'] ?? 'Unknown',
     createdAt: r.createdon ?? now,
     updatedAt: r.modifiedon ?? now,
+    ...lastEditor(r),
     singleOrCrossSell: r['im360_singleorcrosssell@OData.Community.Display.V1.FormattedValue'] ?? null,
     estimatedMRR: r.im360_estimatedmrr ?? null,
     estimatedMargin: r.im360_estimatedmarginvalue ?? null,
@@ -541,7 +554,7 @@ class RealD365Adapter implements ID365Adapter {
     const select = [
       'activityid', 'subject', 'description', 'im360_internalcomments',
       '_im360_account_value', '_regardingobjectid_value', '_im360_contact_value', '_ownerid_value',
-      'directioncode', 'actualend', 'createdon', 'statecode', 'modifiedon',
+      'directioncode', 'actualend', 'createdon', 'statecode', 'modifiedon', '_modifiedby_value',
     ].join(',');
 
     let filter = 'statecode ne 2 and (_im360_account_value ne null or _regardingobjectid_value ne null)';
@@ -558,7 +571,7 @@ class RealD365Adapter implements ID365Adapter {
     const select = [
       'activityid', 'subject', 'description', 'im360_appointmenttype',
       '_im360_account_value', '_regardingobjectid_value', '_im360_contact_value', '_ownerid_value',
-      'scheduledstart', 'scheduledend', 'statecode', 'createdon', 'modifiedon',
+      'scheduledstart', 'scheduledend', 'statecode', 'createdon', 'modifiedon', '_modifiedby_value',
     ].join(',');
 
     let filter = 'statecode ne 2 and (_im360_account_value ne null or _regardingobjectid_value ne null) and im360_appointmenttype ne 1';
@@ -574,7 +587,7 @@ class RealD365Adapter implements ID365Adapter {
   async fetchAnnotations(token: string, customerIds: Set<string>, lastSync?: string): Promise<Activity[]> {
     const select = [
       'annotationid', 'subject', 'notetext', '_objectid_value',
-      'objecttypecode', '_ownerid_value', 'createdon', 'modifiedon',
+      'objecttypecode', '_ownerid_value', 'createdon', 'modifiedon', '_modifiedby_value',
     ].join(',');
 
     const oneYearAgo = new Date();
@@ -632,7 +645,7 @@ class RealD365Adapter implements ID365Adapter {
       '_im360_servicename1_value', '_im360_country_value', '_transactioncurrencyid_value',
       '_parentaccountid_value', '_parentcontactid_value', '_ownerid_value',
       '_im360_secondaryowner_value',
-      'createdon', 'modifiedon',
+      'createdon', 'modifiedon', '_modifiedby_value',
     ].join(',');
 
     const ownerClause = Array.from(ownerIds).map((id) => `_ownerid_value eq ${id}`).join(' or ');
