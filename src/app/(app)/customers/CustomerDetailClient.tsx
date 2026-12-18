@@ -91,6 +91,12 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
     }
   }, [tabParam]);
 
+  // A tagged activity opened from the bell; the tab may have been changed without changing the address.
+  const previewActivityId = searchParams.get('activity');
+  useEffect(() => {
+    if (previewActivityId) setActiveTab('activities');
+  }, [previewActivityId]);
+
   // "Add …" from the customer right-click menu arrives as ?action=…
   const actionParam = searchParams.get('action');
   const actionActivityId = searchParams.get('activityId');
@@ -575,6 +581,9 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
               <motion.div key="activities" {...tabPanelMotion}>
                 <ActivitiesTabContent
                   activities={activities}
+                  previewActivityId={previewActivityId}
+                  // Without the param the same link works again later.
+                  onPreviewOpened={() => router.replace(`/customers?id=${customerId}&tab=activities`)}
                   contacts={contacts}
                   onAddActivity={() => setAddActivityOpen(true)}
                   onEditActivity={openEditActivity}

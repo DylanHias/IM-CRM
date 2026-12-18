@@ -383,7 +383,8 @@ export default function OpportunitiesPage() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const paged = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-  const selected = selectedId ? (filtered.find((o) => o.id === selectedId) ?? null) : null;
+  // Not from the filtered list: a deal opened from elsewhere may be hidden by the filters.
+  const selected = selectedId ? (allOpportunities.find((o) => o.id === selectedId) ?? null) : null;
   const open = filtered.filter((o) => o.status === 'Open');
   const openValue = open.reduce((a, o) => a + (oppArr(o) ?? 0), 0);
   const weighted = open.reduce((a, o) => a + weightedValue(o), 0);

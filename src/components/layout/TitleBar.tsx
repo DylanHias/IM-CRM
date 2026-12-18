@@ -7,6 +7,7 @@ import { useSyncStore } from '@/store/syncStore';
 import { useUIStore } from '@/store/uiStore';
 import { cn } from '@/lib/utils';
 import { Kbd } from '@/components/ui/kbd';
+import { NotificationBell } from './NotificationBell';
 import { WindowFrame } from './WindowFrame';
 
 const PILL = 'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[11px] font-medium';
@@ -44,6 +45,7 @@ export function TitleBar() {
         </button>
       }
     >
+      <NotificationBell />
       <span data-tour="online-status" className={cn(PILL, isOnline ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive')}>
         {isOnline ? <Wifi size={11} /> : <WifiOff size={11} />}
         {isOnline ? 'Online' : 'Offline'}

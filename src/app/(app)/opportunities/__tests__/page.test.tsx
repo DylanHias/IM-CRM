@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import OpportunitiesPage from '../page';
 import { useOpportunityListStore } from '@/store/opportunityListStore';
@@ -83,6 +83,19 @@ describe('Pipeline page', () => {
     await renderSeeded();
     fireEvent.click(await screen.findByRole('option', { name: /Azure migration/ }));
     expect(screen.getByRole('heading', { level: 2, name: 'Azure migration' })).toBeInTheDocument();
+  });
+
+  it('opens a deal picked elsewhere once it is loaded, even when a filter hides it, and again after going back', async () => {
+    useOpportunityListStore.setState({ opportunities: [], filterStage: 'Prospecting', selectedId: 'o1' });
+    render(<OpportunitiesPage />);
+    await waitFor(() => expect(useOpportunityListStore.getState().isLoading).toBe(false));
+    expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument();
+    act(seed);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Cloud consolidation' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to pipeline/i }));
+    expect(screen.queryByRole('heading', { level: 2, name: 'Cloud consolidation' })).not.toBeInTheDocument();
+    act(() => useOpportunityListStore.getState().setSelectedId('o1'));
+    expect(screen.getByRole('heading', { level: 2, name: 'Cloud consolidation' })).toBeInTheDocument();
   });
 
   it('switches to the board with one column per stage', async () => {

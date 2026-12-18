@@ -89,6 +89,19 @@ export interface LocalRecord {
 const ENTITY_TABLE: Record<NotificationEntity, string> = { activity: 'activities', opportunity: 'opportunities' };
 const CHUNK = 500; // SQLite limits the number of parameters per query
 
+/** The tagged record as it is now; null when it no longer exists locally. */
+export async function queryNotificationRecord(
+  entityType: NotificationEntity,
+  id: string,
+): Promise<{ customerId: string | null } | null> {
+  const db = await getDb();
+  const rows = await db.select<{ customer_id: string | null }[]>(
+    `SELECT customer_id FROM ${ENTITY_TABLE[entityType]} WHERE id = $1`,
+    [id],
+  );
+  return rows.length > 0 ? { customerId: rows[0].customer_id } : null;
+}
+
 /** The local counterparts of pulled records, by remote id; records that don't exist locally are left out. */
 export async function queryRecordsByRemoteId(
   entityType: NotificationEntity,

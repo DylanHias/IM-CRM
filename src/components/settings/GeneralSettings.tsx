@@ -9,6 +9,7 @@ import { isTauriApp } from '@/lib/utils/offlineUtils';
 import { SettingRow } from './SettingRow';
 import { storeChangelog } from '@/components/layout/ChangelogDialog';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useNotificationStore } from '@/store/notificationStore';
 import { emitDataEvent } from '@/lib/dataEvents';
 import { toast } from 'sonner';
 
@@ -130,6 +131,7 @@ export function GeneralSettings() {
       emitDataEvent('opportunity', 'updated');
       emitDataEvent('activity', 'updated');
       emitDataEvent('followup', 'updated');
+      void useNotificationStore.getState().load();
       toast.success('Local database cleared');
     } catch (error) {
       console.error('[db] Failed to clear local database:', error);

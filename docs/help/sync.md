@@ -34,7 +34,7 @@ Turning a scope off skips that part of every automatic sync; manual buttons hono
 
 ## Tags From Colleagues
 
-When a colleague tagged you with **@** in an activity or in an opportunity's customer need, a pop-up appears after the sync that brings it in. It shows who tagged you and on what. You get one pop-up per activity or opportunity; more than three at once are combined into one.
+When a colleague tagged you with **@** in an activity or in an opportunity's customer need, a pop-up appears after the sync that brings it in. It shows who tagged you and on what. You get one pop-up per activity or opportunity; more than three at once are combined into one. You can find them again under the **bell** at the top of the window.
 
 ## Sync History Retention
 

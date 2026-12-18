@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, useCallback, useEffect } from 'react';
+import { useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { NotesTable } from './NotesTable';
@@ -18,6 +18,9 @@ interface ActivitiesTabContentProps {
   onDeleteActivity: (activity: Activity) => void;
   onStatusChange: (activity: Activity, newStatus: ActivityStatus) => void;
   onFilteredCountChange?: (count: number) => void;
+  /** Opens the preview of this activity as soon as it is loaded. */
+  previewActivityId?: string | null;
+  onPreviewOpened?: () => void;
 }
 
 export function ActivitiesTabContent({
@@ -28,10 +31,22 @@ export function ActivitiesTabContent({
   onDeleteActivity,
   onStatusChange,
   onFilteredCountChange,
+  previewActivityId = null,
+  onPreviewOpened,
 }: ActivitiesTabContentProps) {
   const [dateRange, setDateRange] = useState<ActivityDateRange | null>(null);
   const [rangeLabel, setRangeLabel] = useState<string | null>(null);
   const [previewActivity, setPreviewActivity] = useState<Activity | null>(null);
+
+  const openedPreviewRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (openedPreviewRef.current === previewActivityId) return;
+    const target = activities.find((a) => a.id === previewActivityId);
+    openedPreviewRef.current = target?.id ?? null;
+    if (!target) return;
+    setPreviewActivity(target);
+    onPreviewOpened?.();
+  }, [previewActivityId, activities, onPreviewOpened]);
 
   const getContactName = (contactId: string | null) => {
     if (!contactId) return undefined;

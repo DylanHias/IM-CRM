@@ -20,7 +20,7 @@ Each type is shown with a distinct color so you can quickly scan the timeline.
 3. Fill in the form:
    - **Type** — Click Meeting, Visit, Call, or Note; the picked type lights up in its own colour
    - **Subject** — A short summary of what happened (required)
-   - **Description** — Detailed notes, outcomes, or next steps. Type **@** and pick a colleague to tag them; the name shows as a small tag with their photo. If you change the activity type, your text stays
+   - **Description** — Detailed notes, outcomes, or next steps. Type **@** and pick a colleague to tag them; the name shows as a small tag with their photo, and they are notified after their next sync. If you change the activity type, your text stays
    - **Date/Time** — For Meetings and Visits, set a start and end time. For Calls and Notes, set just the date
    - **Contact** — Optionally link the activity to a specific contact at the company
 4. Click **Log Activity** to save

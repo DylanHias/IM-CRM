@@ -10,6 +10,7 @@ import { PowerBiAccessError } from '@/lib/integrations/powerbi/client';
 import { getAccessToken } from '@/lib/auth/authHelpers';
 import { powerBiRequest } from '@/lib/auth/msalConfig';
 import { useAuthStore } from '@/store/authStore';
+import { useNotificationStore } from '@/store/notificationStore';
 import { bulkUpsertCustomers, bulkUpdateCustomerArrByBcn, clearStaleCustomerArr, recomputeLastActivityDates, recomputeCloudCustomerStatus, recomputeCustomerHealthScores, queryAllCustomerIds } from '@/lib/db/queries/customers';
 import { bulkUpsertContacts, queryAllContactIds, queryContactPushInfo, queryPendingContacts, markContactSynced, markContactSyncError, preloadContactState } from '@/lib/db/queries/contacts';
 import { queryPendingActivities, markActivitySynced, markActivitySyncError, preloadActivityState, bulkUpsertActivities } from '@/lib/db/queries/activities';
@@ -313,6 +314,8 @@ async function syncD365(token: string): Promise<void> {
     } catch (err) {
       console.error('[mention] Scan after sync failed:', err);
     }
+    // Not awaited: the bell must not hold up the sync (never rejects).
+    void useNotificationStore.getState().load();
 
     // --- Post-sync derives ---
     emitProgress('Finishing up...', grandTotal, grandTotal);

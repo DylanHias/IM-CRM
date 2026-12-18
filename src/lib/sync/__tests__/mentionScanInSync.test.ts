@@ -11,8 +11,13 @@ const scan = vi.fn();
 const getSetting = vi.fn();
 const setSetting = vi.fn();
 const updateRecord = vi.fn();
+const queryRecent = vi.fn(async (): Promise<unknown[]> => []);
 let settings: Record<string, string>;
 
+vi.mock('@/lib/db/queries/notifications', () => ({
+  queryRecentNotifications: () => queryRecent(),
+  queryUnreadNotificationCount: async () => 0,
+}));
 vi.mock('@/lib/mentions/scanMentions', () => ({ scanMentionsAfterPull: (i: unknown) => scan(i) }));
 vi.mock('@/lib/utils/offlineUtils', () => ({ isTauriApp: () => true }));
 vi.mock('@/hooks/useColleagues', () => ({ invalidateColleagues: vi.fn() }));
@@ -102,6 +107,27 @@ describe('mention scan during a Dynamics pull', () => {
     await sync();
     expect(scan).toHaveBeenCalledWith(expect.objectContaining({ silent: true, includeLocal }));
     expect(settings.mentions_initialized).toBe('1');
+  });
+
+  it('refreshes the bell after the scan', async () => {
+    queryRecent.mockImplementation(async () => {
+      order.push('bell');
+      return [];
+    });
+    await sync();
+    expect(order.filter((o) => o === 'scan' || o === 'bell')).toEqual(['scan', 'bell']);
+  });
+
+  it('a failing or hanging bell refresh leaves the sync successful', async () => {
+    queryRecent.mockRejectedValueOnce(new Error('db'));
+    await sync();
+    expectSuccess();
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith(expect.stringContaining('[mention]'), expect.any(Error)));
+
+    order.length = 0;
+    queryRecent.mockReturnValueOnce(new Promise(() => {}));
+    await sync();
+    expectSuccess();
   });
 
   it('a failed scan leaves the sync successful and the feature uninitialised', async () => {

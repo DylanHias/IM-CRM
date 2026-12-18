@@ -12,6 +12,7 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   queryLocalMentionTexts,
+  queryNotificationRecord,
   queryRecentNotifications,
   queryRecordsByRemoteId,
   queryUnreadNotificationCount,
@@ -118,6 +119,15 @@ describe('notifications', () => {
       { entityType: 'activity', id: 'a1', activityType: 'call', text: '@x', customerId: 'c1', customerName: 'Acme' },
       { entityType: 'opportunity', id: 'o1', activityType: null, text: '@y', customerId: 'c2', customerName: null },
     ]);
+  });
+
+  it('finds the customer of a tagged record, or null when the record is gone', async () => {
+    select.mockResolvedValueOnce([{ customer_id: 'c1' }]);
+    expect(await queryNotificationRecord('opportunity', 'o1')).toEqual({ customerId: 'c1' });
+    expect(select.mock.calls[0][0]).toContain('FROM opportunities WHERE id = $1');
+    expect(select.mock.calls[0][1]).toEqual(['o1']);
+    expect(await queryNotificationRecord('activity', 'a1')).toBeNull();
+    expect(select.mock.calls[1][0]).toContain('FROM activities WHERE id = $1');
   });
 
   describe('queryRecordsByRemoteId', () => {
