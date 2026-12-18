@@ -67,3 +67,5 @@ How much work went in.
 **Stage conversion and deal velocity are not shown.** Opportunities carry no stage history, so there is no record of when a deal entered or left a stage. Any conversion rate or average days-in-stage figure would have to be guessed, and a guessed figure on a report is worse than no figure.
 
 **A missing figure never reads as zero.** Where something cannot be computed — no deals closed, no revenue match, no value entered on a deal — the tile says so in words instead of showing 0.
+
+**Revenue figures can be unavailable.** If you turned Power BI off in **Settings > Sync**, every ARR figure shows **Unavailable** and the account list is sorted by name. Deals, activities and contact dates keep working.

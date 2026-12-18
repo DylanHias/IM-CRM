@@ -241,3 +241,12 @@ describe('deactivated accounts', () => {
     expect(Object.values(await buckets(mine)).reduce((t, n) => t + n, 0)).toBe(1);
   });
 });
+
+it('ranks by name instead of ARR when asked, so the order never hints at hidden figures', async () => {
+  for (const id of ['b', 'c', 'a']) addCustomer(id, 'u1', 'BE');
+  addRevenue('r1', 'c', 900);
+  addRevenue('r2', 'b', 50);
+  const names = async (byName: boolean) => (await queryAccountsRanked(mine, 10, 0, byName)).map((r) => r.id);
+  expect(await names(false)).toEqual(['c', 'b', 'a']);
+  expect(await names(true)).toEqual(['a', 'b', 'c']);
+});

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReportFilters } from '@/components/reports/ReportControls';
 import type { AccountSummary, DimensionRow, RankedAccount } from '@/types/reports';
+import { useSettingsStore } from '@/store/settingsStore';
 import { AccountsTab } from '../AccountsTab';
 
 const q = vi.hoisted(() => ({
@@ -60,7 +61,10 @@ async function show(d: Data, filters = team) {
   await screen.findByText('Accounts with ARR');
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  useSettingsStore.setState({ syncScopePowerBi: true });
+});
 
 describe('AccountsTab', () => {
   it('shows accounts with ARR, concentration, whitespace and quiet accounts', async () => {
@@ -161,5 +165,25 @@ describe('AccountsTab', () => {
     d.dimension = [];
     await show(d);
     expect(screen.getAllByText(/no accounts in this scope/i).length).toBeGreaterThan(0);
+  });
+
+  it('shows ARR as unavailable while Power BI is off, and keeps the accounts', async () => {
+    useSettingsStore.setState({ syncScopePowerBi: false });
+    await show(base());
+    for (const l of ['Accounts with ARR', 'Top-10 concentration']) expect(within(tile(l)).getByText('Unavailable')).toBeInTheDocument();
+    const panel = screen.getByText('ARR by dimension').closest('section') as HTMLElement;
+    expect(within(panel).getByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText(/€/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/by revenue/)).not.toBeInTheDocument();
+    expect(screen.getByText('Account a0')).toBeInTheDocument();
+    expect(within(tile('No open opportunity')).getByText('12')).toBeInTheDocument();
+  });
+
+  it('lists accounts by name as soon as Power BI is switched off', async () => {
+    await show(base());
+    expect(q.queryAccountsRanked.mock.lastCall?.[3]).toBe(false);
+    act(() => useSettingsStore.setState({ syncScopePowerBi: false }));
+    await waitFor(() => expect(q.queryAccountsRanked.mock.lastCall?.[3]).toBe(true));
+    expect(await screen.findByText('Accounts by name')).toBeInTheDocument();
   });
 });

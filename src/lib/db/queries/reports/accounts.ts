@@ -50,7 +50,7 @@ export async function queryTopConcentration(s: ReportScope, n: number): Promise<
   }
 }
 
-export async function queryAccountsRanked(s: ReportScope, limit: number, offset: number): Promise<RankedAccount[]> {
+export async function queryAccountsRanked(s: ReportScope, limit: number, offset: number, byName = false): Promise<RankedAccount[]> {
   const scope = accountScopeSql(s, 0);
   const { params, bind } = paramBinder(scope.params);
   try {
@@ -61,7 +61,7 @@ export async function queryAccountsRanked(s: ReportScope, limit: number, offset:
        LEFT JOIN ${ARR_BY_CUSTOMER} r ON r.customer_id = c.id
        LEFT JOIN ${lastContactSql(bind(new Date().toISOString()))} lc ON lc.customer_id = c.id
        WHERE ${scope.sql}
-       ORDER BY r.arr IS NULL, r.arr DESC, c.name ASC
+       ORDER BY ${byName ? '' : 'r.arr IS NULL, r.arr DESC, '}c.name ASC
        LIMIT ${bind(limit)} OFFSET ${bind(offset)}`;
     return await db.select<RankedAccount[]>(sql, params);
   } catch (err) {

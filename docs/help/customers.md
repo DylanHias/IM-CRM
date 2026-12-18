@@ -17,7 +17,7 @@ Each row shows:
 
 - The company's initials and name
 - A coloured **health** dot with the score, the **city** and how long ago the **last activity** was
-- The yearly recurring revenue (**ARR**) on the right
+- The yearly recurring revenue (**ARR**) on the right, or **Unavailable** if you turned Power BI off in **Settings > Sync**
 
 Click a row to open that customer on the right. Use the **↑** and **↓** keys to move through the list (it turns the page for you), and **Enter** to jump to the customer's tabs. Drag the thin line between the list and the customer to make the list wider or narrower.
 
@@ -95,7 +95,7 @@ The top of the customer shows its name and status, with its email, phone and web
 - **Follow-up** — add a follow-up for this customer
 - **Log activity** — log a meeting, visit, call or note
 
-Below that, a row of numbers shows the **health** score, **ARR** (live Power BI numbers when available, otherwise Dynamics 365), and the number of **activities**, **open follow-ups** and **contacts**.
+Below that, a row of numbers shows the **health** score, **ARR** (from Power BI, or **Unavailable** if you turned Power BI off), and the number of **activities**, **open follow-ups** and **contacts**.
 
 The tabs underneath show everything else:
 
@@ -115,7 +115,7 @@ Tasks and reminders for this customer. Read more in the **Follow-Ups** help sect
 Sales deals for this customer, with the number of open deals and their total value at the top. Right-click a deal to open it, close it as won or lost, copy its ID or open it in Dynamics 365. Read more in the **Opportunities** help section.
 
 ### Revenue
-Pick a period at the top left; **Refresh** at the top right fetches the latest numbers. A row of figures shows the current ARR, the number of active end customers (when Power BI has it) and where the numbers come from. Below it, **ARR movement** shows new sales, upgrades, downgrades and cancellations per month. Read more in the **Reports** help section.
+Pick a period at the top left; **Refresh** at the top right fetches the latest numbers. A row of figures shows the current ARR, the number of active end customers (when Power BI has it) and whether the numbers are live or from the last sync. If you turned Power BI off in **Settings > Sync**, these figures show **Unavailable** and **Refresh** is greyed out. Below it, **ARR movement** shows new sales, upgrades, downgrades and cancellations per month. Read more in the **Reports** help section.
 
 ### Details
 Every company field the CRM holds, grouped into **Company**, **Identifiers**, **Contact** and **Account team**. Click any field to copy it.

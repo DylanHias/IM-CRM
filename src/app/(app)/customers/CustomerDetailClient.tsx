@@ -79,6 +79,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
   const { followUps, createFollowUp, completeFollowUp } = useFollowUps(customerId);
   const { opportunities: customerOpportunities } = useOpportunities(customerId);
   const revenue = useCustomerRevenue(customer?.bcn, customer?.accountNumber);
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
 
   useEffect(() => {
     if (customer && trackRecent) {
@@ -480,7 +481,7 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
             {health.total} · {healthTierLabel(tier)}
           </span>
         </div>
-        <Stat label="ARR" value={arr.value !== null ? formatEur(arr.value) : '—'} />
+        <Stat label="ARR" value={!powerBiOn ? 'Unavailable' : arr.value !== null ? formatEur(arr.value) : '—'} />
         <Stat label="Activities" value={activities.length} />
         <Stat label="Open follow-ups" value={followUps.filter((f) => !f.completed).length} />
         <Stat label="Contacts" value={contacts.length} />

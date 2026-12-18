@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { AlertCircle, BarChart3, Loader2 } from 'lucide-react';
 import { LastRefreshedBadge } from '@/components/revenue/LastRefreshedBadge';
 import { RefreshButton } from '@/components/revenue/RefreshButton';
+import { PowerBiUnavailable } from '@/components/revenue/PowerBiUnavailable';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { MetricStrip, Metric } from '@/components/ui/metric-strip';
 import { Panel, PanelHeader, PanelBody } from '@/components/ui/panel';
@@ -11,6 +12,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ArrMovementChart } from './ArrMovementChart';
 import { useCustomerRevenue } from '@/hooks/useCustomerRevenue';
 import { useArrMovement } from '@/hooks/useArrMovement';
+import { useSettingsStore } from '@/store/settingsStore';
 import { getEffectiveArr } from '@/lib/revenue/effectiveArr';
 import type { Customer } from '@/types/entities';
 
@@ -45,6 +47,7 @@ function formatMonth(iso: string | null): string | null {
 
 export function RevenueTabContent({ customer }: Props) {
   const [monthsBack, setMonthsBack] = useState<number>(12);
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
   const revenue = useCustomerRevenue(customer.bcn, customer.accountNumber);
   const effective = getEffectiveArr(customer, revenue, 'LC');
   const { rows, isHydrated } = useArrMovement(customer.bcn, monthsBack);
@@ -81,19 +84,25 @@ export function RevenueTabContent({ customer }: Props) {
       </div>
 
       <MetricStrip>
-        <Metric label="Current ARR" value={formatArr(effective.value, effective.currency)} sub={arrSub} />
-        {activeEndCustomers !== null && (
+        <Metric
+          label="Current ARR"
+          value={powerBiOn ? formatArr(effective.value, effective.currency) : 'Unavailable'}
+          sub={powerBiOn ? arrSub : 'Power BI is off'}
+        />
+        {powerBiOn && activeEndCustomers !== null && (
           <Metric label="Active end customers" value={activeEndCustomers.toLocaleString('nl-BE')} sub="this month" />
         )}
-        {effective.source !== 'none' && (
-          <Metric label="Source" value={isLive ? 'Live' : 'Synced'} sub={isLive ? 'Power BI' : 'Dynamics 365'} />
+        {powerBiOn && effective.source !== 'none' && (
+          <Metric label="Source" value={isLive ? 'Live' : 'Synced'} sub="Power BI" />
         )}
       </MetricStrip>
 
       <Panel>
         <PanelHeader title="ARR movement" sub={`last ${monthsBack} months`} />
         <PanelBody>
-          {!customer.bcn ? (
+          {!powerBiOn ? (
+            <PowerBiUnavailable />
+          ) : !customer.bcn ? (
             <EmptyState icon={AlertCircle} title="No movement data" description="This customer has no BCN in Dynamics 365." />
           ) : rows.length > 0 ? (
             <ArrMovementChart rows={rows} />

@@ -7,6 +7,7 @@ import { Panel, PanelHeader } from '@/components/ui/panel';
 import { EmptyState } from '@/components/ui/empty-state';
 import { CompactPager } from '@/components/ui/compact-pager';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
+import { PowerBiUnavailable } from '@/components/revenue/PowerBiUnavailable';
 import { ReportTile } from '@/components/reports/ReportTile';
 import type { ReportFilters } from '@/components/reports/ReportControls';
 import { usePagedRows } from '@/hooks/usePagedRows';
@@ -14,6 +15,7 @@ import { useReportScope } from '@/hooks/useReportScope';
 import { queryArrMovement, queryArrMovers, queryArrToday } from '@/lib/db/queries/reports/arr';
 import { queryClosedDeals, queryNewOpportunities } from '@/lib/db/queries/reports/deals';
 import { formatEurCompact } from '@/lib/utils/currencyUtils';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { Region } from '@/lib/revenue/region';
 import type { ArrMovement, ArrMover, ArrToday } from '@/types/reports';
 
@@ -121,6 +123,7 @@ function ChartBox({ children }: { children: ReactNode }) {
 }
 
 export function GrowthTab({ filters }: Props) {
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
   const { data, failed } = useGrowthData(filters);
   const movers = usePagedRows(data?.movers ?? [], MOVER_ROW_HEIGHT);
   const steps = useMemo(() => (data ? waterfallSteps(data.movement) : []), [data]);
@@ -156,12 +159,16 @@ export function GrowthTab({ filters }: Props) {
   return (
     <>
       <MetricStrip>
-        {today.matched === 0 ? (
+        {!powerBiOn ? (
+          <ReportTile label="ARR today" empty="Unavailable" caption="Power BI is off" />
+        ) : today.matched === 0 ? (
           <ReportTile label="ARR today" empty={today.unmatched === 0 ? 'No accounts in scope' : 'No Power BI match'} caption={`${accounts} · point in time`} />
         ) : (
           <ReportTile label="ARR today" value={fmtEur(today.total)} caption={`${accounts} · point in time`} />
         )}
-        {moved ? (
+        {!powerBiOn ? (
+          <ReportTile label="Net ARR movement" empty="Unavailable" caption="Power BI is off" />
+        ) : moved ? (
           <ReportTile label="Net ARR movement" value={signed(movement.net)} caption={accounts} />
         ) : (
           <ReportTile label="Net ARR movement" empty="No movement" caption={accounts} />
@@ -178,7 +185,7 @@ export function GrowthTab({ filters }: Props) {
         )}
       </MetricStrip>
 
-      {today.unmatched > 0 && (
+      {powerBiOn && today.unmatched > 0 && (
         <p className="text-xs text-muted-foreground">
           {plural(today.unmatched, 'account', 'accounts')} not matched to Power BI in {accounts}; {today.unmatched === 1 ? 'it adds' : 'they add'} no ARR above.
         </p>
@@ -186,8 +193,10 @@ export function GrowthTab({ filters }: Props) {
 
       <div className="grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)]">
         <Panel className={panel}>
-          <PanelHeader title="Where ARR moved" sub={moved ? `Net ${signed(movement.net)}` : undefined} />
-          {moved ? (
+          <PanelHeader title="Where ARR moved" sub={powerBiOn && moved ? `Net ${signed(movement.net)}` : undefined} />
+          {!powerBiOn ? (
+            <PowerBiUnavailable className="self-center" />
+          ) : moved ? (
             <ChartBox>
               <ChartContainer config={waterfallConfig} className="aspect-auto h-full w-full">
                 <BarChart data={steps} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
@@ -208,7 +217,7 @@ export function GrowthTab({ filters }: Props) {
           ) : (
             <EmptyState title="No ARR movement in this period" className="self-center" />
           )}
-          {movement.unmatchedBcns > 0 ? (
+          {powerBiOn && movement.unmatchedBcns > 0 ? (
             <Note>{`Not included: ${plural(movement.unmatchedBcns, 'BCN', 'BCNs')} (net ${signed(movement.unmatchedNet)}) that cannot be tied to one account, counted across all Power BI data, not just this scope.`}</Note>
           ) : (
             <span />
@@ -217,7 +226,9 @@ export function GrowthTab({ filters }: Props) {
 
         <Panel className={panel}>
           <PanelHeader title="Accounts that grew or shrank" sub="By size of movement" />
-          {data.movers.length === 0 ? (
+          {!powerBiOn ? (
+            <PowerBiUnavailable className="self-center" />
+          ) : data.movers.length === 0 ? (
             <EmptyState title="No accounts moved" className="self-center" />
           ) : (
             <ul ref={movers.ref} className="max-h-72 min-h-0 overflow-y-auto lg:max-h-none">
@@ -229,7 +240,7 @@ export function GrowthTab({ filters }: Props) {
               ))}
             </ul>
           )}
-          <CompactPager page={movers.page} pageSize={movers.pageSize} total={data.movers.length} onPageChange={movers.setPage} />
+          <CompactPager page={movers.page} pageSize={movers.pageSize} total={powerBiOn ? data.movers.length : 0} onPageChange={movers.setPage} />
         </Panel>
 
         <Panel className={panel}>

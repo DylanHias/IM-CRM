@@ -4,6 +4,7 @@ import { forwardRef } from 'react';
 import { Bookmark, Building2 } from 'lucide-react';
 import { useCustomerStore } from '@/store/customerStore';
 import { useRevenueStore } from '@/store/revenueStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { EmptyState } from '@/components/ui/empty-state';
 import { CustomerContextMenu } from '@/components/customers/CustomerContextMenu';
 import { formatRelative } from '@/lib/utils/dateUtils';
@@ -41,6 +42,7 @@ interface CustomerListProps {
 export const CustomerList = forwardRef<HTMLDivElement, CustomerListProps>(({ customers, selectedId, onSelect }, ref) => {
   const favoriteIds = useCustomerStore((s) => s.favoriteIds);
   const toggleFavorite = useCustomerStore((s) => s.toggleFavorite);
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
   const byBcn = useRevenueStore((s) => s.byBcn);
   const byResellerAccount = useRevenueStore((s) => s.byResellerAccount);
 
@@ -104,7 +106,11 @@ export const CustomerList = forwardRef<HTMLDivElement, CustomerListProps>(({ cus
             >
               <Bookmark size={14} className={cn(fav && 'fill-current')} />
             </button>
-            {arr && <span className="shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums">{arr}</span>}
+            {!powerBiOn ? (
+              <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground" title="ARR: Power BI is turned off in Settings › Sync.">Unavailable</span>
+            ) : (
+              arr && <span className="shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums">{arr}</span>
+            )}
           </div>
           </CustomerContextMenu>
         );

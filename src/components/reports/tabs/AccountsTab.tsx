@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { CompactPager } from '@/components/ui/compact-pager';
 import { Segmented } from '@/components/ui/segmented';
 import { BarRows } from '@/components/reports/BarRows';
+import { PowerBiUnavailable } from '@/components/revenue/PowerBiUnavailable';
 import { ReportTile } from '@/components/reports/ReportTile';
 import type { ReportFilters } from '@/components/reports/ReportControls';
 import { usePagedRows } from '@/hooks/usePagedRows';
@@ -19,6 +20,7 @@ import {
 } from '@/lib/db/queries/reports/accounts';
 import { topDimensionsWithOther } from '@/lib/reports/pipelineShape';
 import { formatEurCompact } from '@/lib/utils/currencyUtils';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { Region } from '@/lib/revenue/region';
 import type { AccountSummary, DimensionRow, RankedAccount } from '@/types/reports';
 
@@ -53,8 +55,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const contactLabel = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }) : 'never contacted';
 
-function useAccountsData(filters: ReportFilters) {
-  const { scope, key } = useReportScope(filters);
+function useAccountsData(filters: ReportFilters, powerBiOn: boolean) {
+  const { scope, key: scopeKey } = useReportScope(filters);
+  const key = `${scopeKey}|${powerBiOn}`;
   const [data, setData] = useState<Data | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -68,7 +71,7 @@ function useAccountsData(filters: ReportFilters) {
         const [summary, concentration, ranked, segment, industry, country] = await Promise.all([
           queryAccountSummary(scope),
           queryTopConcentration(scope, TOP_N),
-          queryAccountsRanked(scope, RANKED_LIMIT, 0),
+          queryAccountsRanked(scope, RANKED_LIMIT, 0, !powerBiOn),
           queryArrByDimension(scope, 'segment'),
           queryArrByDimension(scope, 'industry'),
           queryArrByDimension(scope, 'country'),
@@ -83,7 +86,7 @@ function useAccountsData(filters: ReportFilters) {
     return () => {
       stale = true;
     };
-    // key stands in for the scope; none of these queries takes a period.
+    // key stands in for the scope and the Power BI switch; none of these queries takes a period.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -96,7 +99,8 @@ function Note({ children }: { children: string }) {
 
 export function AccountsTab({ filters }: Props) {
   const [dimension, setDimension] = useState<Dimension>('segment');
-  const { data, failed } = useAccountsData(filters);
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
+  const { data, failed } = useAccountsData(filters, powerBiOn);
   const ranked = usePagedRows(data?.ranked ?? [], RANKED_ROW_HEIGHT);
   const dimensionRows = useMemo(() => topDimensionsWithOther(data?.byDimension[dimension] ?? [], DIMENSION_ROWS), [data?.byDimension, dimension]);
 
@@ -123,12 +127,16 @@ export function AccountsTab({ filters }: Props) {
   return (
     <>
       <MetricStrip>
-        {anyAccounts ? (
+        {!powerBiOn ? (
+          <ReportTile label="Accounts with ARR" empty="Unavailable" caption="Power BI is off" />
+        ) : anyAccounts ? (
           <ReportTile label="Accounts with ARR" value={`${summary.withArr} of ${summary.total}`} caption={caption} />
         ) : (
           <ReportTile label="Accounts with ARR" empty="No accounts in scope" caption={caption} />
         )}
-        {concentration === null ? (
+        {!powerBiOn ? (
+          <ReportTile label="Top-10 concentration" empty="Unavailable" caption="Power BI is off" />
+        ) : concentration === null ? (
           <ReportTile label="Top-10 concentration" empty="No ARR in scope" caption={caption} />
         ) : (
           <ReportTile label="Top-10 concentration" value={`${Math.round(concentration)}%`} caption={`share held by the 10 largest · ${SNAPSHOT}`} />
@@ -147,7 +155,7 @@ export function AccountsTab({ filters }: Props) {
 
       <div className="grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Panel className={panel}>
-          <PanelHeader title="Accounts ranked by ARR" sub={anyAccounts ? `${plural(summary.total, 'account', 'accounts')} in scope` : undefined} />
+          <PanelHeader title={powerBiOn ? 'Accounts ranked by ARR' : 'Accounts by name'} sub={anyAccounts ? `${plural(summary.total, 'account', 'accounts')} in scope` : undefined} />
           {data.ranked.length === 0 ? (
             <EmptyState title={empty} className="self-center" />
           ) : (
@@ -160,16 +168,18 @@ export function AccountsTab({ filters }: Props) {
                       {`${plural(a.openDeals, 'open deal', 'open deals')} · last contact ${contactLabel(a.lastContactAt)}`}
                     </div>
                   </div>
-                  <span className={a.arr === null ? 'whitespace-nowrap text-[11.5px] text-muted-foreground' : 'whitespace-nowrap text-[12.5px] font-semibold tabular-nums'}>
-                    {a.arr === null ? 'No match' : fmtEur(a.arr)}
-                  </span>
+                  {powerBiOn && (
+                    <span className={a.arr === null ? 'whitespace-nowrap text-[11.5px] text-muted-foreground' : 'whitespace-nowrap text-[12.5px] font-semibold tabular-nums'}>
+                      {a.arr === null ? 'No match' : fmtEur(a.arr)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
           )}
           <div>
             {data.ranked.length < summary.total && (
-              <Note>{`Showing the top ${data.ranked.length} of ${summary.total} accounts by revenue.`}</Note>
+              <Note>{powerBiOn ? `Showing the top ${data.ranked.length} of ${summary.total} accounts by revenue.` : `Showing the first ${data.ranked.length} of ${summary.total} accounts.`}</Note>
             )}
             <CompactPager page={ranked.page} pageSize={ranked.pageSize} total={data.ranked.length} onPageChange={ranked.setPage} />
           </div>
@@ -188,7 +198,9 @@ export function AccountsTab({ filters }: Props) {
               ]}
             />
           </PanelHeader>
-          {dimensionRows.length === 0 ? (
+          {!powerBiOn ? (
+            <PowerBiUnavailable className="self-center" />
+          ) : dimensionRows.length === 0 ? (
             <EmptyState title={empty} className="self-center" />
           ) : (
             <BarRows
@@ -197,7 +209,7 @@ export function AccountsTab({ filters }: Props) {
               rows={dimensionRows.map((r) => ({ label: r.label, value: r.arr, sub: plural(r.accounts, 'account', 'accounts') }))}
             />
           )}
-          {unmatchedInDimension > 0 ? (
+          {powerBiOn && unmatchedInDimension > 0 ? (
             <Note>{`${plural(unmatchedInDimension, 'account has', 'accounts have')} no Power BI match and add no ARR to the bars above.`}</Note>
           ) : (
             <span />

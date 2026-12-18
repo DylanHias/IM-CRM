@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReportFilters } from '@/components/reports/ReportControls';
 import type { ArrMovement, ArrMover, ArrToday, ClosedMonth, MonthTotal, Money } from '@/types/reports';
+import { useSettingsStore } from '@/store/settingsStore';
 import { GrowthTab } from '../GrowthTab';
 
 const q = vi.hoisted(() => ({
@@ -62,7 +63,10 @@ async function show(d: Data, filters = team) {
   await screen.findByText('Net ARR movement');
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  useSettingsStore.setState({ syncScopePowerBi: true });
+});
 
 describe('GrowthTab', () => {
   it('waits rather than reporting no growth before the user id resolves', async () => {
@@ -197,5 +201,18 @@ describe('GrowthTab', () => {
     q.queryClosedDeals.mockResolvedValue(base().closed);
     render(<GrowthTab filters={team} />);
     await waitFor(() => expect(screen.getByText(/Couldn.t load/i)).toBeInTheDocument());
+  });
+
+  it('shows ARR as unavailable while Power BI is off, and keeps the deal figures', async () => {
+    useSettingsStore.setState({ syncScopePowerBi: false });
+    await show(base());
+    for (const l of ['ARR today', 'Net ARR movement']) expect(within(tile(l)).getByText('Unavailable')).toBeInTheDocument();
+    for (const title of ['Where ARR moved', 'Accounts that grew or shrank']) {
+      const panel = screen.getByText(title).closest('section') as HTMLElement;
+      expect(within(panel).getByText('Unavailable')).toBeInTheDocument();
+    }
+    for (const leaked of ['€1.20M', /55K/, 'Acme NV', /BCNs/, /not matched to Power BI/]) expect(screen.queryByText(leaked)).not.toBeInTheDocument();
+    expect(within(tile('New opportunities')).getByText('4 · €80K')).toBeInTheDocument();
+    expect(within(tile('Won')).getByText('2 · €30K')).toBeInTheDocument();
   });
 });

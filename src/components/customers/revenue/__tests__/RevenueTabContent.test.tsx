@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RevenueTabContent } from '../RevenueTabContent';
+import { useSettingsStore } from '@/store/settingsStore';
 import { useRevenueStore, type CustomerRevenueRow } from '@/store/revenueStore';
 import { useCustomerRevenueDetailStore } from '@/store/customerRevenueDetailStore';
 import { createCustomer } from '@/__tests__/mocks/factories';
@@ -23,6 +24,7 @@ const row: CustomerRevenueRow = {
 };
 
 beforeEach(() => {
+  useSettingsStore.setState({ syncScopePowerBi: true });
   useRevenueStore.setState({ byBcn: new Map(), byResellerAccount: new Map(), lastRefreshedAt: null });
   useCustomerRevenueDetailStore.setState({ movementByBcn: new Map(), isHydrated: true });
 });
@@ -43,10 +45,10 @@ describe('RevenueTabContent', () => {
     expect(screen.getByText('last 12 months')).toBeInTheDocument();
   });
 
-  it('falls back to the synced Dynamics 365 value', () => {
+  it('falls back to the value from the last sync, which also comes from Power BI', () => {
     render(<RevenueTabContent customer={createCustomer({ bcn: 'BCN2', arr: 50000 })} />);
     expect(screen.getByText('Synced')).toBeInTheDocument();
-    expect(screen.getByText('Dynamics 365')).toBeInTheDocument();
+    expect(screen.getByText('Power BI')).toBeInTheDocument();
     expect(screen.queryByText('Active end customers')).not.toBeInTheDocument();
   });
 
@@ -66,5 +68,14 @@ describe('RevenueTabContent', () => {
     expect(screen.getByRole('combobox', { name: 'Period' })).toHaveTextContent('Last 12 months');
     expect(screen.getByText('Never refreshed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+  });
+
+  it('hides every saved figure while Power BI is off', () => {
+    useSettingsStore.setState({ syncScopePowerBi: false });
+    useRevenueStore.setState({ byBcn: new Map([['BCN1', row]]) });
+    render(<RevenueTabContent customer={createCustomer({ bcn: 'BCN1', arr: 50000 })} />);
+    expect(screen.getAllByText('Unavailable')).toHaveLength(2);
+    expect(screen.getByText('Power BI is turned off in Settings › Sync.')).toBeInTheDocument();
+    for (const leaked of [/120[.\s ]?000/, /50[.\s ]?000/, '37', 'Live', 'Synced']) expect(screen.queryByText(leaked)).not.toBeInTheDocument();
   });
 });

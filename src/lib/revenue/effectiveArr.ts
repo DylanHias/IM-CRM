@@ -2,7 +2,7 @@ import type { Customer } from '@/types/entities';
 import type { CustomerRevenueRow } from '@/store/revenueStore';
 
 export type Currency = 'USD' | 'LC';
-export type ArrSource = 'powerbi' | 'd365' | 'none';
+export type ArrSource = 'powerbi' | 'synced' | 'none';
 
 export interface EffectiveArr {
   value: number | null;
@@ -13,7 +13,7 @@ export interface EffectiveArr {
 
 /**
  * Resolves the ARR value to display for a customer, preferring the Power BI cache
- * when available and falling back to the D365-synced value.
+ * when available and falling back to the value the last Power BI sync stored on the customer.
  */
 export function getEffectiveArr(
   customer: Pick<Customer, 'arr' | 'arrCurrency'>,
@@ -32,7 +32,7 @@ export function getEffectiveArr(
     return {
       value: customer.arr,
       currency: 'EUR',
-      source: 'd365',
+      source: 'synced',
       asOfMonth: null,
     };
   }
