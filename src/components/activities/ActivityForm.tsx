@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -71,6 +71,12 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
     setOccurredAt(newEnd);
   };
 
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => router.back(), 1200);
+    return () => clearTimeout(timer);
+  }, [success, router]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subject.trim()) {
@@ -98,7 +104,6 @@ export function ActivityForm({ customerId, customerName, contacts }: ActivityFor
         direction: type === 'call' ? direction : null,
       });
       setSuccess(true);
-      setTimeout(() => router.back(), 1200);
     } catch (err) {
       console.error('[activity] Failed to create:', err);
       setError(err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err));

@@ -44,6 +44,25 @@ describe('FollowUpForm', () => {
     expect(screen.getByText('Acme Corp')).toBeInTheDocument();
   });
 
+  it.each([
+    ['goes back after a save', false, 1],
+    ['does not go back when the form was already left', true, 0],
+  ])('%s', async (_name, leave, times) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { unmount } = render(<FollowUpForm {...defaultProps} />);
+      await user.type(screen.getByLabelText(/title/i), 'Demo');
+      await user.click(screen.getByRole('button', { name: /create follow-up/i }));
+      await screen.findByText(/follow-up created/i);
+      if (leave) unmount();
+      vi.advanceTimersByTime(1500);
+      expect(mockRouter.back).toHaveBeenCalledTimes(times);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('renders title and due date inputs', () => {
     render(<FollowUpForm {...defaultProps} />);
     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();

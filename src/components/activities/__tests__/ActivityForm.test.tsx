@@ -208,6 +208,25 @@ describe('ActivityForm', () => {
     );
   });
 
+  it.each([
+    ['goes back after a save', false, 1],
+    ['does not go back when the form was already left', true, 0],
+  ])('%s', async (_name, leave, times) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { unmount } = render(<ActivityForm {...defaultProps} />);
+      await user.type(screen.getByLabelText(/subject/i), 'Demo');
+      await user.click(screen.getByRole('button', { name: /log activity/i }));
+      await screen.findByText(/activity logged successfully/i);
+      if (leave) unmount();
+      vi.advanceTimersByTime(1500);
+      expect(mockRouter.back).toHaveBeenCalledTimes(times);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows success message after successful submit', async () => {
     const user = userEvent.setup();
     render(<ActivityForm {...defaultProps} />);

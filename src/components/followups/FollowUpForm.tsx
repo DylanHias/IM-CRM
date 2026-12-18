@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -36,6 +36,12 @@ export function FollowUpForm({ customerId, customerName, activityId }: FollowUpF
   const [error, setError] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
 
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => router.back(), 1200);
+    return () => clearTimeout(timer);
+  }, [success, router]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !dueDate) {
@@ -54,7 +60,6 @@ export function FollowUpForm({ customerId, customerName, activityId }: FollowUpF
         dueDate,
       });
       setSuccess(true);
-      setTimeout(() => router.back(), 1200);
     } catch (err) {
       console.error('[followup] Failed:', err);
       setError(err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err));
