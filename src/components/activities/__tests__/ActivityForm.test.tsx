@@ -21,8 +21,8 @@ vi.mock('@/components/ui/DateTimePicker', () => ({
 const mockCreateActivity = vi.fn();
 
 const colleagues = vi.hoisted(() => [
-  { id: 't1', name: 'Tom Stevens', email: null, photo: null },
-  { id: 'w1', name: 'Warda Ait Hamou', email: null, photo: null },
+  { id: 't1', name: 'Tom Stevens', email: null },
+  { id: 'w1', name: 'Warda Ait Hamou', email: null },
 ]);
 vi.mock('@/hooks/useColleagues', () => ({ useColleagues: () => ({ colleagues, loading: false }) }));
 

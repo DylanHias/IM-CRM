@@ -18,7 +18,6 @@ const person = (id: string, name: string, jobTitle: string | null = null): Menti
   id,
   name,
   email: null,
-  photo: null,
   jobTitle,
 });
 const tom = person('t1', 'Tom Stevens', 'Account Manager');

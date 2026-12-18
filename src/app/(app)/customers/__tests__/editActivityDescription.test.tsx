@@ -7,7 +7,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/customers',
   useSearchParams: () => new URLSearchParams('id=c1&tab=activities&action=edit-activity&activityId=a1'),
 }));
-const colleagues = vi.hoisted(() => [{ id: 't1', name: 'Tom Stevens', email: null, photo: null }]);
+const colleagues = vi.hoisted(() => [{ id: 't1', name: 'Tom Stevens', email: null }]);
 vi.mock('@/hooks/useColleagues', () => ({ useColleagues: () => ({ colleagues, loading: false }) }));
 
 import CustomerDetailClient from '../CustomerDetailClient';

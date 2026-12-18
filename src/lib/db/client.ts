@@ -393,14 +393,6 @@ async function ensureTablesExist(db: Database): Promise<void> {
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_cloud_belux_users_name ON cloud_belux_users(name COLLATE NOCASE)`);
 
   await db.execute(`
-    CREATE TABLE IF NOT EXISTS colleague_photos (
-      user_id    TEXT PRIMARY KEY,
-      photo      TEXT,
-      fetched_at TEXT NOT NULL
-    )
-  `);
-
-  await db.execute(`
     CREATE TABLE IF NOT EXISTS notifications (
       id          TEXT PRIMARY KEY,
       entity_type TEXT NOT NULL,
@@ -1535,15 +1527,8 @@ async function runMigrations(db: Database, currentVersion: number): Promise<void
   }
 
   if (currentVersion < 55) {
-    // Photos live apart from cloud_belux_users, which is wiped and refilled on every refresh.
+    // Used to create colleague_photos, which v58 drops.
     try {
-      await db.execute(`
-        CREATE TABLE IF NOT EXISTS colleague_photos (
-          user_id    TEXT PRIMARY KEY,
-          photo      TEXT,
-          fetched_at TEXT NOT NULL
-        )
-      `);
       await db.execute(
         `UPDATE app_settings SET value = '55', updated_at = datetime('now') WHERE key = 'schema_version'`
       );
@@ -1588,6 +1573,18 @@ async function runMigrations(db: Database, currentVersion: number): Promise<void
       );
     } catch (err) {
       console.error('[db] migration v57 failed:', err);
+    }
+  }
+
+  if (currentVersion < 58) {
+    // Held only downloaded photos, which the app no longer shows.
+    try {
+      await db.execute(`DROP TABLE IF EXISTS colleague_photos`);
+      await db.execute(
+        `UPDATE app_settings SET value = '58', updated_at = datetime('now') WHERE key = 'schema_version'`
+      );
+    } catch (err) {
+      console.error('[db] migration v58 failed:', err);
     }
   }
 }

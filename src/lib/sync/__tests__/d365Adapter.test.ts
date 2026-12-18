@@ -209,7 +209,7 @@ describe('d365Adapter', () => {
 });
 
 describe('mentions through Dynamics', () => {
-  const tom: MentionColleague = { id: 't1', name: 'Tom Stevens', email: null, photo: null };
+  const tom: MentionColleague = { id: 't1', name: 'Tom Stevens', email: null };
   const customerId = 'cust-1';
   const originalEnv = { ...process.env };
   const json = (body: unknown, headers: Record<string, string> = {}) =>
@@ -335,7 +335,7 @@ describe('mentions through Dynamics', () => {
   }
 
   it('tags a multi-part name after a sync', async () => {
-    const warda: MentionColleague = { id: 'w1', name: formatDisplayName('Ait Hamou, Warda'), email: null, photo: null };
+    const warda: MentionColleague = { id: 'w1', name: formatDisplayName('Ait Hamou, Warda'), email: null };
     const value = '<p>hi @Warda Ait Hamou!</p>';
     const sent = await push((a) => a.pushActivity('t', createActivityFor('meeting', value), 'user-1'));
     expect(sent.description).toBe(value);

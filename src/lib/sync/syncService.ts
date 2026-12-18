@@ -1,8 +1,6 @@
 import { getD365Adapter } from './d365Adapter';
 import { fetchD365TeamUserIds, fetchCloudBeluxSalesUsers, fetchCloudBeluxSalesUserIds, fetchBelgiumTeamUsers } from './d365UserAdapter';
-import { queryAllCloudBeluxUsers, replaceCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
-import { queryColleaguePhotos, upsertColleaguePhoto } from '@/lib/db/queries/colleaguePhotos';
-import { fetchUserPhoto } from '@/lib/auth/graphApi';
+import { replaceCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
 import { invalidateColleagues } from '@/hooks/useColleagues';
 import { replaceBelgiumTeamUsers } from '@/lib/db/queries/belgiumTeamUsers';
 import { fetchArrByBcn } from '@/lib/integrations/powerbi/arrAdapter';
@@ -167,9 +165,6 @@ export async function runFullSync(token: string, scope: SyncScope = {}): Promise
       const now = new Date().toISOString();
       await setAppSetting('last_pending_push', now);
     }
-
-    // Not awaited: a first run over many colleagues must not delay the sync (never throws, guards against overlap).
-    if (d365) void syncColleaguePhotos();
 
     const records = await queryRecentSyncRecords(20);
     store.setRecentRecords(records);
@@ -660,49 +655,6 @@ async function syncCloudBeluxUsers(token: string): Promise<void> {
     console.log(`[sync] Cloud Belux Sales team: ${users.length} users synced`);
   } catch (err) {
     console.error('[sync] Cloud Belux Sales team sync error:', err instanceof Error ? err.message : err);
-  }
-}
-
-const COLLEAGUE_PHOTO_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-let colleaguePhotosInFlight = false;
-
-/**
- * Sequential on purpose (Graph throttling); never throws, a failed fetch is retried next sync.
- * Stops when no photo can be fetched at all (no token, throttled). Single-row upserts on the shared
- * connection are safe alongside the rest of sync (no transactions are used anywhere).
- */
-export async function syncColleaguePhotos(): Promise<void> {
-  if (colleaguePhotosInFlight) return;
-  colleaguePhotosInFlight = true;
-  let stored = 0;
-  try {
-    const [users, photos] = await Promise.all([queryAllCloudBeluxUsers(), queryColleaguePhotos()]);
-    const cutoff = Date.now() - COLLEAGUE_PHOTO_MAX_AGE_MS;
-    for (const user of users) {
-      if (!user.email) continue;
-      const existing = photos.get(user.id);
-      if (existing && new Date(existing.fetchedAt).getTime() > cutoff) continue;
-      const photo = await fetchUserPhoto(user.email);
-      if (photo === 'blocked') {
-        console.error(`[sync] Colleague photo sync stopped early at ${user.id}`);
-        break;
-      }
-      if (photo === 'error') {
-        console.error(`[sync] No photo fetched for colleague ${user.id}`);
-        continue;
-      }
-      try {
-        await upsertColleaguePhoto(user.id, photo, new Date().toISOString());
-        stored++;
-      } catch (err) {
-        console.error(`[sync] Failed to store colleague photo for ${user.id}:`, err);
-      }
-    }
-  } catch (err) {
-    console.error('[sync] Colleague photo sync error:', err instanceof Error ? err.message : err);
-  } finally {
-    colleaguePhotosInFlight = false;
-    if (stored > 0) invalidateColleagues();
   }
 }
 

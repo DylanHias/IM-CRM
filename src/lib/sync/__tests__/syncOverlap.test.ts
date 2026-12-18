@@ -52,7 +52,7 @@ vi.mock('@/lib/utils/offlineUtils', () => ({ isTauriApp: () => true, isOnline: (
 vi.mock('@/lib/auth/authHelpers', () => ({ getAccessToken: async () => 'tok' }));
 vi.mock('@/hooks/useColleagues', () => ({
   invalidateColleagues: vi.fn(),
-  getColleagues: async () => [{ id: 'me', name: 'Dylan Hias', email: null, photo: null }],
+  getColleagues: async () => [{ id: 'me', name: 'Dylan Hias', email: null }],
 }));
 vi.mock('@/lib/notify', () => ({ notify: (...a: unknown[]) => notify(...a) }));
 vi.mock('@/lib/sync/d365UserAdapter', () => ({

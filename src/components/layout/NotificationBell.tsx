@@ -39,7 +39,7 @@ function NotificationRows({ items, onOpen }: NotificationRowsProps) {
       {n.authorName ? (
         <MentionAvatar
           name={n.authorName}
-          photo={colleagues.find((c) => c.id === n.authorId)?.photo ?? null}
+          color={colleagues.find((c) => c.id === n.authorId)?.color}
           className="h-7 w-7 text-[10px]"
         />
       ) : (

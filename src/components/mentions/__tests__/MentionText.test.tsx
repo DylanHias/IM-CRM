@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
-const colleagues = vi.hoisted(() => [{ id: 't1', name: 'Tom Stevens', email: null, photo: null }]);
+const colleagues = vi.hoisted(() => [{ id: 't1', name: 'Tom Stevens', email: null }]);
 vi.mock('@/hooks/useColleagues', () => ({ useColleagues: () => ({ colleagues, loading: false }) }));
 
 import { MentionText } from '@/components/mentions/MentionText';
@@ -58,7 +58,7 @@ describe('MentionPill', () => {
     expect(screen.getByLabelText('Tom Stevens').querySelector('.self-baseline')).toHaveTextContent('Tom Stevens');
   });
 
-  it('keeps the photo evenly inside the pill', () => {
+  it('keeps the circle evenly inside the pill', () => {
     render(<MentionText mode="plain" text="@Tom Stevens" />);
     expect(screen.getByLabelText('Tom Stevens')).toHaveClass('py-0.5', 'pl-0.5', 'pr-2', 'leading-4');
   });

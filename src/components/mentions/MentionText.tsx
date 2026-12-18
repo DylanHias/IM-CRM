@@ -42,7 +42,7 @@ function safeProps(el: Element, tag: string): Record<string, unknown> {
 
 const renderText = (text: string, colleagues: MentionColleague[]): ReactNode[] =>
   splitMentions(text, colleagues).map((s, i) =>
-    s.kind === 'text' ? s.text : <MentionPill key={i} name={s.colleague.name} photo={s.colleague.photo} />,
+    s.kind === 'text' ? s.text : <MentionPill key={i} name={s.colleague.name} color={s.colleague.color} />,
   );
 
 /** Allowlist sanitiser: rebuilds stored html as React elements, unknown tags keep only their content. */

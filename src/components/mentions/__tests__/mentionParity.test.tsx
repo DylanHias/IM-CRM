@@ -5,7 +5,7 @@ import type { MentionColleague } from '@/lib/mentions/mentionText';
 import type { ActivityType } from '@/types/entities';
 
 const colleagues: MentionColleague[] = vi.hoisted(() =>
-  ['Renée Maes', 'Warda Ait', 'Warda Ait Hamou'].map((name) => ({ id: name, name, email: null, photo: null })),
+  ['Renée Maes', 'Warda Ait', 'Warda Ait Hamou'].map((name) => ({ id: name, name, email: null })),
 );
 vi.mock('@/hooks/useColleagues', () => ({
   useColleagues: () => ({ colleagues, loading: false }),

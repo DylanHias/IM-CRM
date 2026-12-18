@@ -2,7 +2,8 @@ export interface MentionColleague {
   id: string
   name: string
   email: string | null
-  photo: string | null
+  /** Background of the initials circle; neutral without one. */
+  color?: string
   jobTitle?: string | null
 }
 

@@ -83,7 +83,7 @@ export function MentionMenu({
               index === activeIndex && 'bg-accent text-accent-foreground',
             )}
           >
-            <MentionAvatar name={colleague.name} photo={colleague.photo} className="h-5 w-5 text-[9px]" />
+            <MentionAvatar name={colleague.name} color={colleague.color} className="h-5 w-5 text-[9px]" />
             <span className="max-w-full shrink-0 truncate">{colleague.name}</span>
             {colleague.jobTitle && (
               <span className="min-w-0 truncate text-xs text-muted-foreground">{colleague.jobTitle}</span>

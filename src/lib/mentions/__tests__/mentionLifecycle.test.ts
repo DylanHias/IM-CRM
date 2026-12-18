@@ -15,7 +15,7 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite' as 'node:fs') as
 const sqlite = new DatabaseSync(':memory:');
 const numbered = (sql: string) => sql.replace(/\$(\d+)/g, '?$1');
 const notify = vi.fn();
-const dylan: MentionColleague = { id: 'me', name: 'Dylan Hias', email: null, photo: null };
+const dylan: MentionColleague = { id: 'me', name: 'Dylan Hias', email: null };
 
 vi.mock('@tauri-apps/plugin-sql', () => ({
   default: {

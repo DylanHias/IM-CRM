@@ -24,7 +24,7 @@ import { createActivity, createOpportunity } from '@/__tests__/mocks/factories';
 import type { Activity, Opportunity } from '@/types/entities';
 
 const person = (id: string, raw: string): MentionColleague => ({
-  id, name: formatDisplayName(raw), email: null, photo: null,
+  id, name: formatDisplayName(raw), email: null,
 });
 const dylan = person('me', 'Hias, Dylan');
 const tom = person('tom', 'Stevens, Tom');

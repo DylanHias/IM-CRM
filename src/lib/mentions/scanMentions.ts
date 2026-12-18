@@ -122,7 +122,7 @@ const describe = (type: ActivityType | null, text: string) =>
 const withMe = (colleagues: MentionColleague[], me: Me): MentionColleague[] =>
   colleagues.some((c) => sameName(c.name, me.name))
     ? colleagues
-    : [...colleagues, { id: me.id ?? '', name: me.name, email: null, photo: null }];
+    : [...colleagues, { id: me.id ?? '', name: me.name, email: null }];
 
 export function findMentionNotifications(input: {
   activities: Activity[];

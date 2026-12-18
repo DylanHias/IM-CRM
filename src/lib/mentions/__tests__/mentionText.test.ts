@@ -9,8 +9,8 @@ import {
   type MentionColleague,
 } from '../mentionText'
 
-const tom: MentionColleague = { id: 't1', name: 'Tom Stevens', email: null, photo: null }
-const tomJones: MentionColleague = { id: 't2', name: 'Tom Stevens-Jones', email: null, photo: null }
+const tom: MentionColleague = { id: 't1', name: 'Tom Stevens', email: null }
+const tomJones: MentionColleague = { id: 't2', name: 'Tom Stevens-Jones', email: null }
 
 describe('splitMentions', () => {
   it('splits text and mention', () => {
@@ -42,13 +42,13 @@ describe('splitMentions', () => {
   })
 
   it('handles regex characters in names', () => {
-    const c: MentionColleague = { id: 'c', name: 'A (B) C+', email: null, photo: null }
+    const c: MentionColleague = { id: 'c', name: 'A (B) C+', email: null }
     expect(splitMentions('@A (B) C+', [c])).toEqual([{ kind: 'mention', colleague: c, matched: '@A (B) C+' }])
   })
 })
 
 describe('names as Dynamics may hand them back', () => {
-  const zoe: MentionColleague = { id: 'z', name: 'Zoë Müller', email: null, photo: null }
+  const zoe: MentionColleague = { id: 'z', name: 'Zoë Müller', email: null }
   const matched = (text: string, c: MentionColleague[]) =>
     splitMentions(text, c).flatMap((s) => (s.kind === 'mention' ? [s.colleague.id] : []))
 
@@ -120,8 +120,8 @@ describe('names as Dynamics may hand them back', () => {
 })
 
 describe('multi-part names', () => {
-  const warda: MentionColleague = { id: 'w1', name: formatDisplayName('Ait Hamou, Warda'), email: null, photo: null }
-  const wardaAit: MentionColleague = { id: 'w2', name: 'Warda Ait', email: null, photo: null }
+  const warda: MentionColleague = { id: 'w1', name: formatDisplayName('Ait Hamou, Warda'), email: null }
+  const wardaAit: MentionColleague = { id: 'w2', name: 'Warda Ait', email: null }
   const ids = (text: string, c: MentionColleague[]) =>
     splitMentions(text, c).flatMap((s) => (s.kind === 'mention' ? [s.colleague.id] : []))
   const gaps = ['Warda\u00a0Ait\u00a0Hamou', 'Warda\nAit Hamou', 'Warda Ait\r\nHamou', 'Warda \r\n Ait\nHamou']
@@ -175,7 +175,7 @@ describe('matcher reuse', () => {
 
 describe('exact names', () => {
   it('matches exact name only', () => {
-    const dylan: MentionColleague = { id: 'd', name: 'Dylan Hias', email: null, photo: null }
+    const dylan: MentionColleague = { id: 'd', name: 'Dylan Hias', email: null }
     const found = (text: string) => splitMentions(text, [dylan]).some((s) => s.kind === 'mention')
     expect(found('hi @Dylan Hias.')).toBe(true)
     expect(found('hi @Dylan Hiasx')).toBe(false)
@@ -184,7 +184,7 @@ describe('exact names', () => {
 })
 
 describe('filterColleagues', () => {
-  const berg: MentionColleague = { id: 'b', name: 'Jan Van den Berg', email: null, photo: null }
+  const berg: MentionColleague = { id: 'b', name: 'Jan Van den Berg', email: null }
 
   it('matches the start of first, last or full name, ignoring case', () => {
     expect(filterColleagues([tom, berg], 'TO')).toEqual([tom])
@@ -207,7 +207,7 @@ describe('plainTextToEditorHtml', () => {
   })
 
   it('escapes attribute values', () => {
-    const jan: MentionColleague = { id: 'j"1', name: "Jan D'Hondt", email: null, photo: null }
+    const jan: MentionColleague = { id: 'j"1', name: "Jan D'Hondt", email: null }
     expect(plainTextToEditorHtml("@Jan D'Hondt", [jan])).toBe(
       '<p><span data-type="mention" data-id="j&quot;1" data-label="Jan D&#39;Hondt"></span></p>',
     )

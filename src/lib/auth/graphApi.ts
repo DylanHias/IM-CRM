@@ -67,54 +67,6 @@ export async function fetchProfilePhoto(): Promise<string | null> {
   }
 }
 
-async function graphErrorCode(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: { code?: string } };
-    return body.error?.code ?? 'no error code';
-  } catch (err) {
-    console.warn('[auth] Unreadable Graph error response:', err);
-    return 'unreadable response';
-  }
-}
-
-/**
- * Data URL on 200, `null` when the user has no photo (404), `'error'` when it failed for this user and
- * `'blocked'` when it would fail for every user (no token, 401, throttled).
- */
-export async function fetchUserPhoto(email: string): Promise<string | null | 'error' | 'blocked'> {
-  let token: string | null;
-  try {
-    token = await getAccessToken(['User.Read']);
-  } catch (err) {
-    console.error('[auth] Failed to get an access token for colleague photos:', err);
-    return 'blocked';
-  }
-  if (!token) {
-    console.error('[auth] No access token to fetch colleague photo');
-    return 'blocked';
-  }
-  try {
-    const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(email)}/photo/$value`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.status === 404) {
-      // Microsoft documents only the status for a missing photo, and Graph has changed the code before, so the
-      // code is logged but doesn't decide.
-      const code = await graphErrorCode(res);
-      if (code !== 'ImageNotFound') console.warn('[auth] Colleague photo not found:', code);
-      return null;
-    }
-    if (!res.ok) {
-      console.error('[auth] Colleague photo request failed:', res.status);
-      return res.status === 401 || res.status === 429 ? 'blocked' : 'error';
-    }
-    return await blobToDataUri(await res.blob());
-  } catch (err) {
-    console.error('[auth] Failed to fetch colleague photo:', err);
-    return 'error';
-  }
-}
-
 function blobToDataUri(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

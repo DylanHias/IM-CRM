@@ -63,7 +63,7 @@ The list shows a page of deals at a time. The pager under the list shows which d
 2. Click **New opportunity** or press **N**
 3. The form opens with a list of steps on the left. Work through them with **Next** and **Back**, or click any step to jump straight to it:
    - **Customer** — the customer, the contact at that company, the BCN (filled in from the customer) and an optional secondary owner
-   - **Deal** — the subject, the stage (click a stage; the chance of winning fills in by itself), single or cross sell, type, opportunity type and what the customer needs. Type **@** in the customer need and pick a colleague to tag them; the name shows as a small tag with their photo, and they are notified after their next sync
+   - **Deal** — the subject, the stage (click a stage; the chance of winning fills in by itself), single or cross sell, type, opportunity type and what the customer needs. Type **@** in the customer need and pick a colleague to tag them; the name shows as a small tag with their initials in their own colour, and they are notified after their next sync
    - **Vendor** — the primary vendor. Picking AWS or Microsoft adds the extra fields that vendor needs; they become required from the Qualified stage
    - **Financials** — country, currency, monthly and yearly revenue (fill in one and the other is worked out for you), the expected margin and the expiration date
    - **Review** — everything at a glance, with an **Edit** link per part

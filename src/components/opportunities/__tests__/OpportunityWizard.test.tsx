@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import type { Editor } from '@tiptap/react';
 vi.mock('@/hooks/useColleagues', () => ({
-  useColleagues: () => ({ colleagues: [{ id: 'w1', name: 'Warda Ait Hamou', email: null, photo: null }], loading: false }),
+  useColleagues: () => ({ colleagues: [{ id: 'w1', name: 'Warda Ait Hamou', email: null }], loading: false }),
 }));
 
 import { OpportunityWizard } from '@/components/opportunities/OpportunityWizard';

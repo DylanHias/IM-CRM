@@ -14,15 +14,15 @@ export type SuggestionProps = Parameters<NonNullable<Renderer['onStart']>>[0];
 
 const suggestionKey = new PluginKey('mentionSuggestion');
 
-/** Colleagues for the pills inside an editor, so they can show photos. */
+/** Colleagues for the pills inside an editor, so they can show their colour. */
 export const ColleaguesContext = createContext<MentionColleague[]>([]);
 
 function MentionNodeView({ node }: ReactNodeViewProps) {
   const { id, label } = node.attrs as MentionNodeAttrs;
-  const photo = useContext(ColleaguesContext).find((c) => c.id === id)?.photo ?? null;
+  const color = useContext(ColleaguesContext).find((c) => c.id === id)?.color;
   return (
     <NodeViewWrapper as="span">
-      <MentionPill name={label ?? ''} photo={photo} />
+      <MentionPill name={label ?? ''} color={color} />
     </NodeViewWrapper>
   );
 }

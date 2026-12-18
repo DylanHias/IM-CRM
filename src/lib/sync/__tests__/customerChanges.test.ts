@@ -158,7 +158,7 @@ it('repairs customers that the previous version gave a date of its own', async (
   expect(stored()).toMatchObject({ name: 'new', updated_at: iso('10:03'), arr: 5 });
   const settings = () => sqlite.prepare(`SELECT key, value FROM app_settings WHERE key IN ('last_d365_sync', 'schema_version') ORDER BY key`).all();
   const after = settings();
-  expect(after[1].value).toBe('57');
+  expect(after[1].value).toBe('58');
   await initDb();
   expect(settings()).toEqual(after);
 });

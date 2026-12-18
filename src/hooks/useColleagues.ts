@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { queryAllCloudBeluxUsers } from '@/lib/db/queries/cloudBeluxUsers';
-import { queryColleaguePhotos } from '@/lib/db/queries/colleaguePhotos';
+import { colleagueColor } from '@/lib/mentions/colleagueColor';
 import { formatDisplayName } from '@/lib/utils/nameUtils';
 import type { MentionColleague } from '@/lib/mentions/mentionText';
 
@@ -10,19 +10,14 @@ let cache: Promise<MentionColleague[]> | null = null;
 const listeners = new Set<() => void>();
 
 async function loadColleagues(): Promise<MentionColleague[]> {
-  const [users, photos] = await Promise.all([
-    queryAllCloudBeluxUsers(),
-    queryColleaguePhotos().catch((err: unknown): Awaited<ReturnType<typeof queryColleaguePhotos>> => {
-      console.error('[mention] failed to load colleague photos:', err);
-      return new Map();
-    }),
-  ]);
+  const users = await queryAllCloudBeluxUsers();
+  const ids = users.map((u) => u.id).sort();
   return users
     .map((u) => ({
       id: u.id,
       name: formatDisplayName(u.name),
       email: u.email,
-      photo: photos.get(u.id)?.photo ?? null,
+      color: colleagueColor(ids.indexOf(u.id)),
       jobTitle: u.jobTitle,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -40,7 +35,7 @@ export function getColleagues(): Promise<MentionColleague[]> {
   return cache;
 }
 
-/** Call after the user list or photos change; mounted hooks reload. */
+/** Call after the user list changes; mounted hooks reload. */
 export function invalidateColleagues(): void {
   cache = null;
   listeners.forEach((l) => l());
