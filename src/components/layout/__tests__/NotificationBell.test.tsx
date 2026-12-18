@@ -33,8 +33,9 @@ const create = (over: Partial<AppNotification> = {}): AppNotification => ({
 const load = vi.fn();
 const markRead = vi.fn();
 const markAllRead = vi.fn();
+const remove = vi.fn();
 const seed = (items: AppNotification[], unread = items.length) =>
-  useNotificationStore.setState({ items, unread, load, markRead, markAllRead });
+  useNotificationStore.setState({ items, unread, load, markRead, markAllRead, remove });
 
 const bell = () => screen.getByRole('button', { name: /notifications/i });
 const open = async () => {
@@ -48,7 +49,7 @@ const clickRow = async () => {
 
 describe('NotificationBell', () => {
   beforeEach(() => {
-    [load, markRead, markAllRead].forEach((fn) => fn.mockReset().mockResolvedValue(undefined));
+    [load, markRead, markAllRead, remove].forEach((fn) => fn.mockReset().mockResolvedValue(undefined));
     notify.mockReset();
     findRecord.mockReset().mockResolvedValue({ customerId: 'c1' });
     vi.mocked(useRouter().push).mockClear();
@@ -65,7 +66,7 @@ describe('NotificationBell', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it.each([[3, '3'], [9, '9'], [12, '9+']])('shows a badge for %i unread', (unread, text) => {
+  it.each([[1, '1'], [12, '12'], [99, '99'], [120, '99+']])('shows a badge for %i unread', (unread, text) => {
     seed([], unread);
     render(<NotificationBell />);
     expect(screen.getByText(text)).toBeInTheDocument();
@@ -97,12 +98,12 @@ describe('NotificationBell', () => {
     expect(screen.getByRole('menuitem', { name: /tagged you on/ })).not.toHaveTextContent('Unread');
   });
 
-  it('says "A colleague" without initials when the author is unknown', async () => {
+  it('does not name a colleague when the author is unknown, it can be the user', async () => {
     seed([create({ authorId: null, authorName: null })]);
     render(<NotificationBell />);
     await open();
-    const row = screen.getByRole('menuitem', { name: /tagged you on/ });
-    expect(row).toHaveTextContent(/^A colleague tagged you on Meeting · Acme/);
+    const row = screen.getByRole('menuitem', { name: /tagged on/ });
+    expect(row).toHaveTextContent(/^You were tagged on Meeting · Acme/);
   });
 
   // jsdom has no layout, so this only guards the classes that make it work
@@ -110,7 +111,7 @@ describe('NotificationBell', () => {
     seed([create({ snippet: 'x'.repeat(140) })]);
     render(<NotificationBell />);
     await open();
-    const list = screen.getByRole('menuitem', { name: /tagged you on/ }).parentElement;
+    const list = screen.getByRole('group').parentElement;
     expect(list).toHaveClass('grid-cols-[minmax(0,1fr)]', 'min-h-0', 'overflow-y-auto');
     expect(screen.getByRole('menu')).toHaveClass('flex', 'flex-col', 'overflow-hidden');
     expect(screen.getByRole('menu')).not.toHaveClass('overflow-y-auto');
@@ -185,6 +186,28 @@ describe('NotificationBell', () => {
     await open();
     await userEvent.click(screen.getByRole('menuitem', { name: 'Mark all read' }));
     expect(markAllRead).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('marks one read without opening it or closing the menu', async () => {
+    seed([create(), create({ id: 'n2', title: 'Call · Beta' })]);
+    render(<NotificationBell />);
+    await open();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Mark as read: Call · Beta' }));
+    expect(markRead.mock.calls).toEqual([['n2']]);
+    expect(useRouter().push).not.toHaveBeenCalled();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+
+  it('removes one without opening it or closing the menu', async () => {
+    seed([create(), create({ id: 'n2', title: 'Call · Beta', readAt: '2026-12-01T00:00:00.000Z' })], 1);
+    render(<NotificationBell />);
+    await open();
+    expect(screen.queryByRole('menuitem', { name: 'Mark as read: Call · Beta' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Remove: Call · Beta' }));
+    expect(remove.mock.calls).toEqual([['n2']]);
+    expect(markRead).not.toHaveBeenCalled();
+    expect(useRouter().push).not.toHaveBeenCalled();
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 

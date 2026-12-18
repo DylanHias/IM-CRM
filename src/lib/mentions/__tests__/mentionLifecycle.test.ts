@@ -35,7 +35,13 @@ import { createActivity, createOpportunity } from '@/__tests__/mocks/factories';
 import { initDb } from '@/lib/db/client';
 import { bulkUpsertActivities, preloadActivityState } from '@/lib/db/queries/activities';
 import { bulkUpsertOpportunities } from '@/lib/db/queries/opportunities';
-import { queryRecentNotifications, queryUnreadNotificationCount } from '@/lib/db/queries/notifications';
+import {
+  hideNotification,
+  markAllNotificationsRead,
+  markNotificationRead,
+  queryRecentNotifications,
+  queryUnreadNotificationCount,
+} from '@/lib/db/queries/notifications';
 import { scanMentionsAfterPull } from '@/lib/mentions/scanMentions';
 import { useSyncStore } from '@/store/syncStore';
 import type { Activity } from '@/types/entities';
@@ -63,6 +69,26 @@ describe('mention notifications on a real database', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it('marks one or all read, and a removed one stays away when its record changes again', async () => {
+    const tom = by('tom', 'Tom Stevens');
+    const later = { ...by('tom', 'Tom Stevens'), updatedAt: '2030-01-01T00:00:00Z' };
+    await pull([tagged(tom), tagged(tom, { remoteId: 'r2' }), tagged(tom, { remoteId: 'r3' })]);
+    expect(await queryUnreadNotificationCount()).toBe(3);
+    const [a, b] = await queryRecentNotifications();
+
+    await markNotificationRead(a.id);
+    expect(await queryUnreadNotificationCount()).toBe(2);
+
+    await hideNotification(b.id);
+    expect((await queryRecentNotifications()).map((n) => n.id)).not.toContain(b.id);
+    expect(await queryUnreadNotificationCount()).toBe(1);
+    expect(await pull(['r1', 'r2', 'r3'].map((remoteId) => tagged(later, { remoteId })))).toBe(0);
+    expect(await queryRecentNotifications()).toHaveLength(2);
+
+    await markAllNotificationsRead();
+    expect(await queryUnreadNotificationCount()).toBe(0);
   });
 
   it('the first scan stores older local records as read, so a later edit stays quiet', async () => {

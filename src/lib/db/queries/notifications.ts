@@ -80,6 +80,12 @@ export async function markAllNotificationsRead(): Promise<void> {
   await db.execute(`UPDATE notifications SET read_at = $1 WHERE read_at IS NULL`, [new Date().toISOString()]);
 }
 
+/** Hidden like an expired one: the row has to stay, or the next change to the record would notify again. */
+export async function hideNotification(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(`UPDATE notifications SET created_at = '' WHERE id = $1`, [id]);
+}
+
 export interface LocalRecord {
   id: string;
   customerId: string | null;

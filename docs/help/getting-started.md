@@ -37,7 +37,7 @@ Below the main navigation, the **Favorites** section lists the customers you boo
 
 The bar at the very top holds a **Search** box (or press **Ctrl+K**) and shows whether you're **Online**. When changes are waiting to go to Dynamics 365, an orange **pending** label appears next to it with the number of changes; click it to open the Sync page. While a sync runs it shows **Syncing…**.
 
-The **bell** next to it shows who tagged you. The number on it is how many tags you haven't seen yet. Click the bell for the list, and click a line to open that activity or opportunity. **Mark all read** clears the number. Tags stay in the list for 90 days, with the latest 30 shown.
+The **bell** next to it shows who tagged you. The number on it is how many tags you haven't seen yet. Click the bell for the list, and click a line to open that activity or opportunity. The **check mark** on a line marks it as read and the **cross** removes it from the list; **Mark all read** clears the number at once. Tagging yourself doesn't count as unread. Tags stay in the list for 90 days, with the latest 30 shown.
 
 ## Quick Actions
 

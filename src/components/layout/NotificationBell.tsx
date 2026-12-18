@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bell, User } from 'lucide-react';
+import { Bell, Check, User, X } from 'lucide-react';
 import { MentionAvatar } from '@/components/mentions/MentionPill';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import {
@@ -10,7 +10,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useColleagues } from '@/hooks/useColleagues';
@@ -26,42 +25,82 @@ import { useOpportunityListStore } from '@/store/opportunityListStore';
 interface NotificationRowsProps {
   items: AppNotification[];
   onOpen: (notification: AppNotification) => void;
+  onMarkRead: (id: string) => void;
+  onRemove: (id: string) => void;
 }
 
-function NotificationRows({ items, onOpen }: NotificationRowsProps) {
+const ROW_ACTION = 'size-7 justify-center p-0 text-muted-foreground';
+
+function NotificationRows({ items, onOpen, onMarkRead, onRemove }: NotificationRowsProps) {
   const { colleagues } = useColleagues();
   return items.map((n) => (
-    <DropdownMenuItem
+    <div
       key={n.id}
-      onSelect={() => onOpen(n)}
-      className={cn('items-start gap-2.5', !n.readAt && 'bg-accent/40')}
+      role="group"
+      aria-label={n.title}
+      className={cn('flex items-start gap-0.5 rounded-sm', !n.readAt && 'bg-primary/10')}
     >
-      {n.authorName ? (
-        <MentionAvatar
-          name={n.authorName}
-          color={colleagues.find((c) => c.id === n.authorId)?.color}
-          className="h-7 w-7 text-[10px]"
-        />
-      ) : (
-        <Avatar aria-hidden className="h-7 w-7">
-          <AvatarFallback>
-            <User />
-          </AvatarFallback>
-        </Avatar>
-      )}
-      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
-        <p className="break-words text-[13px] leading-snug">
-          <strong className="font-semibold">{n.authorName ?? 'A colleague'}</strong> tagged you on {n.title}
-        </p>
-        {n.snippet && <p className="truncate text-xs text-muted-foreground">{n.snippet}</p>}
-        <p className="text-[11px] text-muted-foreground">{formatRelative(n.createdAt)}</p>
+      <DropdownMenuItem onSelect={() => onOpen(n)} className="min-w-0 flex-1 items-start gap-2.5">
+        {n.authorName ? (
+          <MentionAvatar
+            name={n.authorName}
+            color={colleagues.find((c) => c.id === n.authorId)?.color}
+            className="h-7 w-7 text-[10px]"
+          />
+        ) : (
+          <Avatar aria-hidden className="h-7 w-7">
+            <AvatarFallback>
+              <User />
+            </AvatarFallback>
+          </Avatar>
+        )}
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
+          <p className="break-words text-[13px] leading-snug">
+            {n.authorName ? (
+              <>
+                <strong className="font-semibold">{n.authorName}</strong> tagged you on {n.title}
+              </>
+            ) : (
+              `You were tagged on ${n.title}`
+            )}
+          </p>
+          {n.snippet && <p className="truncate text-xs text-muted-foreground">{n.snippet}</p>}
+          <p className="text-[11px] text-muted-foreground">{formatRelative(n.createdAt)}</p>
+        </div>
+        {!n.readAt && (
+          <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary">
+            <span className="sr-only">Unread</span>
+          </span>
+        )}
+      </DropdownMenuItem>
+      {/* separate menu items, so the arrow keys reach them too; preventDefault keeps the menu open */}
+      <div className="flex shrink-0 py-1 pr-1">
+        {!n.readAt && (
+          <DropdownMenuItem
+            aria-label={`Mark as read: ${n.title}`}
+            title="Mark as read"
+            onSelect={(e) => {
+              e.preventDefault();
+              onMarkRead(n.id);
+            }}
+            className={ROW_ACTION}
+          >
+            <Check />
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          aria-label={`Remove: ${n.title}`}
+          title="Remove"
+          onSelect={(e) => {
+            e.preventDefault();
+            onRemove(n.id);
+          }}
+          className={ROW_ACTION}
+        >
+          <X />
+        </DropdownMenuItem>
       </div>
-      {!n.readAt && (
-        <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary">
-          <span className="sr-only">Unread</span>
-        </span>
-      )}
-    </DropdownMenuItem>
+    </div>
   ));
 }
 
@@ -72,6 +111,7 @@ export function NotificationBell() {
   const load = useNotificationStore((s) => s.load);
   const markRead = useNotificationStore((s) => s.markRead);
   const markAllRead = useNotificationStore((s) => s.markAllRead);
+  const remove = useNotificationStore((s) => s.remove);
 
   useEffect(() => {
     load();
@@ -111,14 +151,18 @@ export function NotificationBell() {
           <Bell size={14} />
           {unread > 0 && (
             <span className="absolute right-0 top-0 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-none text-primary-foreground">
-              {unread > 9 ? '9+' : unread}
+              {unread > 99 ? '99+' : unread}
             </span>
           )}
         </button>
       </DropdownMenuTrigger>
       {/* the offset keeps the menu clear of the title bar, whose drag area would swallow clicks */}
-      <DropdownMenuContent align="end" sideOffset={8} className="flex w-[360px] flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between">
+      <DropdownMenuContent
+        align="end"
+        sideOffset={8}
+        className="flex w-[380px] flex-col overflow-hidden rounded-lg border-border-strong p-0 shadow-2xl dark:bg-muted"
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-border-strong bg-chrome p-1">
           <DropdownMenuLabel>Notifications</DropdownMenuLabel>
           <DropdownMenuItem
             disabled={unread === 0}
@@ -131,12 +175,16 @@ export function NotificationBell() {
             Mark all read
           </DropdownMenuItem>
         </div>
-        <DropdownMenuSeparator className="shrink-0" />
         {items.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">No mentions yet</p>
         ) : (
-          <div className="grid max-h-[400px] min-h-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-y-auto">
-            <NotificationRows items={items} onOpen={open} />
+          <div className="grid max-h-[400px] min-h-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-y-auto p-1">
+            <NotificationRows
+              items={items}
+              onOpen={open}
+              onMarkRead={(id) => void markRead(id)}
+              onRemove={(id) => void remove(id)}
+            />
           </div>
         )}
       </DropdownMenuContent>

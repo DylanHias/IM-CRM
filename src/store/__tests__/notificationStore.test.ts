@@ -6,6 +6,7 @@ const q = vi.hoisted(() => ({
   queryUnreadNotificationCount: vi.fn(),
   markNotificationRead: vi.fn(),
   markAllNotificationsRead: vi.fn(),
+  hideNotification: vi.fn(),
 }));
 const tauri = vi.hoisted(() => ({ value: true }));
 vi.mock('@/lib/db/queries/notifications', () => q);
@@ -24,6 +25,7 @@ describe('notificationStore', () => {
     q.queryUnreadNotificationCount.mockReset().mockResolvedValue(1);
     q.markNotificationRead.mockReset().mockResolvedValue(undefined);
     q.markAllNotificationsRead.mockReset().mockResolvedValue(undefined);
+    q.hideNotification.mockReset().mockResolvedValue(undefined);
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => {
@@ -63,6 +65,19 @@ describe('notificationStore', () => {
     expect(q.queryRecentNotifications).toHaveBeenCalledTimes(2);
   });
 
+  it('removes one and then reloads', async () => {
+    q.queryRecentNotifications.mockResolvedValue([]);
+    await state().remove('n1');
+    expect(q.hideNotification).toHaveBeenCalledWith('n1');
+    expect(state().items).toEqual([]);
+  });
+
+  it('a failed removal is logged and does not throw', async () => {
+    q.hideNotification.mockRejectedValue(new Error('db'));
+    await expect(state().remove('n1')).resolves.toBeUndefined();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('[mention]'), expect.any(Error));
+  });
+
   it('a failed mark is logged and does not throw', async () => {
     q.markNotificationRead.mockRejectedValue(new Error('db'));
     await expect(state().markRead('n1')).resolves.toBeUndefined();
@@ -74,6 +89,7 @@ describe('notificationStore', () => {
     await state().load();
     await state().markRead('n1');
     await state().markAllRead();
+    await state().remove('n1');
     Object.values(q).forEach((fn) => expect(fn).not.toHaveBeenCalled());
     expect(state()).toMatchObject({ items: [], unread: 0 });
   });

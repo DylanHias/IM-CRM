@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  hideNotification,
   markAllNotificationsRead,
   markNotificationRead,
   queryRecentNotifications,
@@ -15,6 +16,7 @@ interface NotificationState {
   load: () => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markAllRead: () => Promise<void>;
+  remove: (id: string) => Promise<void>;
 }
 
 let latestLoad = 0; // only the newest load may set state, an older one can land last
@@ -51,6 +53,17 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       await markAllNotificationsRead();
     } catch (err) {
       console.error('[mention] Failed to mark all notifications as read:', err);
+      return;
+    }
+    await get().load();
+  },
+
+  remove: async (id) => {
+    if (!isTauriApp()) return;
+    try {
+      await hideNotification(id);
+    } catch (err) {
+      console.error('[mention] Failed to remove notification:', err);
       return;
     }
     await get().load();
