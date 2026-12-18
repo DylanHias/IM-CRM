@@ -1,6 +1,6 @@
 {
   "name": "ingram-crm",
-  "version": "2.46.4",
+  "version": "2.46.5",
   "private": true,
   "scripts": {
     "dev": "next dev",

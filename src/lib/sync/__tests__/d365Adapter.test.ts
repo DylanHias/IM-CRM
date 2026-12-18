@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, afterAll } from 'vitest';
+import type { Opportunity } from '@/types/entities';
 
 describe('d365Adapter', () => {
   const originalEnv = { ...process.env };
@@ -50,5 +51,92 @@ describe('d365Adapter', () => {
     const followUp = createFollowUp();
     const remoteId = await adapter.pushFollowUp('mock-token', followUp);
     expect(remoteId).toMatch(/^D365-FU-/);
+  });
+
+  describe('RealD365Adapter.pushOpportunity lookups', () => {
+    const options = {
+      stage: null, sellType: null, opportunityType: null, recordType: null, source: null,
+      singleOrCrossSell: null, awsPartnerType: null, awsServiceType: null, apnTagging: null,
+      endUserType: null, supportType: null, migrationType: null, publicSectorSegment: null,
+    };
+    const lookups = { primaryVendorId: 'vendor-1', serviceNameId: 'service-1', countryId: 'country-1', currencyId: 'currency-1' };
+    const current = {
+      _parentaccountid_value: 'ACCOUNT-1',
+      _parentcontactid_value: 'contact-1',
+      _im360_primaryvendorid_value: 'vendor-1',
+      _im360_servicename1_value: 'service-1',
+      _im360_country_value: 'country-1',
+      _transactioncurrencyid_value: 'currency-1',
+      _im360_secondaryowner_value: 'owner-1',
+    };
+
+    const push = async (
+      { remote = current, readStatus = 200, ...overrides }: Partial<Opportunity> & { remote?: object; readStatus?: number } = {},
+      lookupValues = lookups,
+    ) => {
+      process.env.NEXT_PUBLIC_D365_BASE_URL = 'https://d365.example.com';
+      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') return new Response(null, { status: 204 });
+        if (init?.method === 'POST') {
+          return new Response(null, { status: 204, headers: { 'OData-EntityId': 'https://d365.example.com/opportunities(11111111-1111-1111-1111-111111111111)' } });
+        }
+        return new Response(JSON.stringify(remote), { status: readStatus });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const { getD365Adapter } = await import('../d365Adapter');
+      const { createOpportunity } = await import('@/__tests__/mocks/factories');
+      const opportunity = createOpportunity({
+        remoteId: 'opp-1', status: 'Open', customerId: 'account-1', contactId: 'local-contact',
+        primaryVendor: 'AWS - CONSOLIDATED', secondaryOwnerId: 'owner-1', expirationDate: '2027-01-31', ...overrides,
+      });
+      await getD365Adapter().pushOpportunity('token', opportunity, options, lookupValues, 'contact-1');
+      const write = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH' || init?.method === 'POST');
+      const body = JSON.parse(String(write?.[1]?.body)) as Record<string, unknown>;
+      return { body, binds: Object.keys(body).filter((k) => k.endsWith('@odata.bind')), fetchMock };
+    };
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('sends no lookups when only the expiry date changed', async () => {
+      const { body, binds } = await push();
+      expect(body.estimatedclosedate).toBe('2027-01-31');
+      expect(binds).toEqual([]);
+    });
+
+    it('sends only the lookup that changed', async () => {
+      const { body, binds } = await push({}, { ...lookups, primaryVendorId: 'vendor-2' });
+      expect(binds).toEqual(['im360_primaryvendorid@odata.bind']);
+      expect(body['im360_primaryvendorid@odata.bind']).toBe('/im360_vendors(vendor-2)');
+    });
+
+    it('keeps the vendor when a same-named one resolves to another id', async () => {
+      const { binds } = await push({
+        remote: { ...current, '_im360_primaryvendorid_value@OData.Community.Display.V1.FormattedValue': 'AWS - Consolidated' },
+      }, { ...lookups, primaryVendorId: 'vendor-duplicate' });
+      expect(binds).toEqual([]);
+    });
+
+    it('does not copy an unchanged legacy vendor into the new vendor field', async () => {
+      const { binds } = await push({
+        remote: { ...current, _im360_primaryvendorid_value: null, _im360_primaryvendor_value: 'vendor-1' },
+      });
+      expect(binds).toEqual([]);
+    });
+
+    it('clears a removed secondary owner', async () => {
+      const { body, binds } = await push({ secondaryOwnerId: null });
+      expect(binds).toEqual(['im360_SecondaryOwner@odata.bind']);
+      expect(body['im360_SecondaryOwner@odata.bind']).toBeNull();
+    });
+
+    it('does not write when the current record cannot be read', async () => {
+      await expect(push({ readStatus: 403 })).rejects.toThrow('D365 read opportunity failed 403');
+    });
+
+    it('sends every lookup on create without reading first', async () => {
+      const { binds, fetchMock } = await push({ remoteId: null });
+      expect(binds).toHaveLength(7);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -897,6 +897,59 @@ class RealD365Adapter implements ID365Adapter {
     return resolvedId;
   }
 
+  /**
+   * D365 checks AppendTo rights on every lookup in a PATCH, even when its value is unchanged,
+   * so re-sending them blocks users who may edit the opportunity but not link e.g. its vendor.
+   */
+  private async dropUnchangedOpportunityLookups(
+    token: string,
+    opportunity: Opportunity,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const select = [
+      '_parentaccountid_value', '_parentcontactid_value',
+      '_im360_primaryvendorid_value', '_im360_primaryvendor_value',
+      '_im360_servicename1_value', '_im360_country_value', '_transactioncurrencyid_value',
+      '_im360_secondaryowner_value',
+    ].join(',');
+    const res = await fetch(`${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})?$select=${select}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'OData-MaxVersion': '4.0',
+        'OData-Version': '4.0',
+        Accept: 'application/json',
+        Prefer: 'odata.include-annotations="OData.Community.Display.V1.FormattedValue"',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`D365 read opportunity failed ${res.status}: ${await res.text()}`);
+    }
+    const current = (await res.json()) as D365Opportunity;
+
+    const currentIds: Record<string, string | null | undefined> = {
+      'parentaccountid@odata.bind': current._parentaccountid_value,
+      'parentcontactid@odata.bind': current._parentcontactid_value,
+      'im360_primaryvendorid@odata.bind': current._im360_primaryvendorid_value ?? current._im360_primaryvendor_value,
+      'im360_ServiceName1@odata.bind': current._im360_servicename1_value,
+      'im360_Country@odata.bind': current._im360_country_value,
+      'transactioncurrencyid@odata.bind': current._transactioncurrencyid_value,
+      'im360_SecondaryOwner@odata.bind': current._im360_secondaryowner_value,
+    };
+    for (const [key, currentId] of Object.entries(currentIds)) {
+      const bind = body[key];
+      const nextId = typeof bind === 'string' ? bind.slice(bind.indexOf('(') + 1, -1) : null;
+      if ((nextId?.toLowerCase() ?? null) === (currentId?.toLowerCase() ?? null)) delete body[key];
+    }
+
+    // Vendor ids are resolved by name, so a duplicate name can yield a different id for the same vendor.
+    const currentVendor =
+      current['_im360_primaryvendorid_value@OData.Community.Display.V1.FormattedValue']
+      ?? current['_im360_primaryvendor_value@OData.Community.Display.V1.FormattedValue'];
+    if (currentVendor && currentVendor.toLowerCase() === opportunity.primaryVendor?.toLowerCase()) {
+      delete body['im360_primaryvendorid@odata.bind'];
+    }
+  }
+
   async pushOpportunity(
     token: string,
     opportunity: Opportunity,
@@ -971,6 +1024,8 @@ class RealD365Adapter implements ID365Adapter {
     } else if (isUpdate) {
       body['im360_SecondaryOwner@odata.bind'] = null;
     }
+
+    if (isUpdate) await this.dropUnchangedOpportunityLookups(token, opportunity, body);
 
     const endpoint = isUpdate
       ? `${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})`
