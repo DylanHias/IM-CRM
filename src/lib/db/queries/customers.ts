@@ -188,11 +188,14 @@ export async function upsertCustomerBulk(customer: Customer): Promise<boolean> {
   return result.rowsAffected > 0;
 }
 
+// The writes below leave updated_at alone: it is the date of the Dynamics version, and the upserts above skip a pulled
+// customer that isn't newer. A local date there would keep out what a colleague changed before it.
+
 export async function updateCustomerLastActivity(customerId: string, at: string): Promise<void> {
   const db = await getDb();
   await db.execute(
-    `UPDATE customers SET last_activity_at = MAX(COALESCE(last_activity_at, ''), $1), updated_at = $2 WHERE id = $3`,
-    [at, new Date().toISOString(), customerId]
+    `UPDATE customers SET last_activity_at = MAX(COALESCE(last_activity_at, ''), $1) WHERE id = $2`,
+    [at, customerId]
   );
 }
 
@@ -419,16 +422,15 @@ export async function updateCustomerCloudOwners(customerId: string, update: Clou
       inside_sales_owner_id = $7,
       inside_sales_owner_name = $8,
       account_manager_id = $9,
-      account_manager_name = $10,
-      updated_at = $11
-     WHERE id = $12`,
+      account_manager_name = $10
+     WHERE id = $11`,
     [
       update.customerSuccessManagerId, update.customerSuccessManagerName,
       update.awsOwnerId, update.awsOwnerName,
       update.azureOwnerId, update.azureOwnerName,
       update.insideSalesOwnerId, update.insideSalesOwnerName,
       update.accountManagerId, update.accountManagerName,
-      new Date().toISOString(), customerId,
+      customerId,
     ],
   );
 }
@@ -444,10 +446,9 @@ export async function updateCustomerVendorIds(customerId: string, update: Vendor
   await db.execute(
     `UPDATE customers SET
       mpn_id = $1,
-      apn_id = $2,
-      updated_at = $3
-     WHERE id = $4`,
-    [update.mpnId, update.apnId, new Date().toISOString(), customerId],
+      apn_id = $2
+     WHERE id = $3`,
+    [update.mpnId, update.apnId, customerId],
   );
 }
 
@@ -461,7 +462,6 @@ export interface ArrUpdate {
 export async function bulkUpdateCustomerArrByBcn(entries: ArrUpdate[]): Promise<number> {
   if (entries.length === 0) return 0;
   const db = await getDb();
-  const now = new Date().toISOString();
   let changed = 0;
   const CHUNK = 200;
   for (let i = 0; i < entries.length; i += CHUNK) {
@@ -469,9 +469,9 @@ export async function bulkUpdateCustomerArrByBcn(entries: ArrUpdate[]): Promise<
     for (const e of chunk) {
       const result = await db.execute(
         `UPDATE customers
-         SET arr = $1, arr_currency = $2, updated_at = $3
-         WHERE bcn = $4`,
-        [e.arr, e.currency, now, e.bcn],
+         SET arr = $1, arr_currency = $2
+         WHERE bcn = $3`,
+        [e.arr, e.currency, e.bcn],
       );
       changed += result.rowsAffected;
     }
@@ -485,13 +485,12 @@ export async function clearStaleCustomerArr(freshBcns: Set<string>): Promise<num
   const rows = await db.select<{ bcn: string }[]>(
     `SELECT bcn FROM customers WHERE arr IS NOT NULL AND bcn IS NOT NULL`,
   );
-  const now = new Date().toISOString();
   let changed = 0;
   for (const { bcn } of rows) {
     if (!freshBcns.has(bcn)) {
       const result = await db.execute(
-        `UPDATE customers SET arr = NULL, arr_currency = NULL, updated_at = $1 WHERE bcn = $2`,
-        [now, bcn],
+        `UPDATE customers SET arr = NULL, arr_currency = NULL WHERE bcn = $1`,
+        [bcn],
       );
       changed += result.rowsAffected;
     }

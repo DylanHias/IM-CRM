@@ -1576,4 +1576,18 @@ async function runMigrations(db: Database, currentVersion: number): Promise<void
       console.error('[db] migration v56 failed:', err);
     }
   }
+
+  if (currentVersion < 57) {
+    // Local writes used to set customers.updated_at, which kept out older changes from Dynamics.
+    // Without a date every customer is written again by the full pull that the empty watermark causes.
+    try {
+      await db.execute(`UPDATE customers SET updated_at = ''`);
+      await db.execute(`UPDATE app_settings SET value = '' WHERE key = 'last_d365_sync'`);
+      await db.execute(
+        `UPDATE app_settings SET value = '57', updated_at = datetime('now') WHERE key = 'schema_version'`
+      );
+    } catch (err) {
+      console.error('[db] migration v57 failed:', err);
+    }
+  }
 }
