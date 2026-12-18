@@ -32,8 +32,8 @@ describe('directPushOpportunity', () => {
 
   it('reports names that match nothing in the synced lookup tables', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    queryStoredRow.mockResolvedValue(null);
-    await directPushOpportunity(createOpportunity({ remoteId: null, contactId: null, primaryVendor: 'Unknown Vendor' }));
+    queryStoredRow.mockResolvedValue({ id: 'o1', remote_id: null, sync_status: 'pending', updated_at: '', primary_vendor: 'Unknown Vendor' });
+    await directPushOpportunity(createOpportunity({ id: 'o1', remoteId: null, contactId: null, primaryVendor: 'Unknown Vendor' }));
     expect(error).toHaveBeenCalledWith(expect.stringContaining('opportunity.primaryvendor'), 'Unknown Vendor');
     error.mockRestore();
   });

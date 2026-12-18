@@ -55,6 +55,7 @@ import { queryAllOpportunities, updateOpportunity } from '@/lib/db/queries/oppor
 import { directPushActivity, directPushContact, directPushFollowUp, directPushOpportunity } from '@/lib/sync/directPushService';
 import { onlyChanges } from '@/lib/sync/onlyChanges';
 import { runFullSync } from '@/lib/sync/syncService';
+import { useSyncStore } from '@/store/syncStore';
 
 const ID = '11111111-1111-1111-1111-111111111111';
 const iso = (time: string) => `2026-12-18T${time}:00.000Z`;
@@ -172,6 +173,10 @@ const fakeHttp = async (url: string, init?: RequestInit): Promise<Response> => {
     const found = !since || Date.parse(String(server.record.modifiedon)) > Date.parse(since) || path.includes(` eq ${ID}`);
     return json({ value: found ? [server.record] : [] });
   }
+  if (method === 'DELETE') {
+    server = null;
+    return new Response(null, { status: 204 });
+  }
   const body = JSON.parse(String(init?.body)) as Fields;
   requests.push({ method, path, body });
   await duringPush?.();
@@ -204,7 +209,7 @@ beforeEach(async () => {
     vi.spyOn(console, method).mockImplementation(() => {});
   }
   await initDb();
-  sqlite.exec(`DELETE FROM activities; DELETE FROM follow_ups; DELETE FROM contacts; DELETE FROM opportunities; DELETE FROM customers;
+  sqlite.exec(`DELETE FROM activities; DELETE FROM follow_ups; DELETE FROM contacts; DELETE FROM opportunities; DELETE FROM customers; DELETE FROM pending_deletes; DELETE FROM sync_records;
     INSERT INTO customers (id, name, synced_at) VALUES ('c1', 'Acme', '2026-01-01');
     INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mentions_initialized', '1');
     UPDATE app_settings SET value = '${iso('09:30')}' WHERE key = 'last_d365_sync'`);
@@ -687,6 +692,118 @@ it('creates a new record with everything', async () => {
   await task.push();
   expect(requests).toEqual([expect.objectContaining({ method: 'POST', body: expect.objectContaining({ subject: 'new', description: '' }) })]);
   expect(row('follow_ups')).toMatchObject({ sync_status: 'synced', remote_id: ID });
+});
+
+describe.each(scenarios)('a $kind that the user deletes', (s) => {
+  /** As the app does it: here, and in Dynamics when the id is known. */
+  const remove = () => {
+    if (row(s.table).remote_id) server = null;
+    sqlite.exec(`DELETE FROM ${s.table}`);
+  };
+  const neverSent = () => {
+    sqlite.exec(`UPDATE ${s.table} SET remote_id = NULL, sync_status = 'pending'; UPDATE ${s.table} SET synced_base = NULL`);
+    server = null;
+  };
+  /** Holds the next write, before or after Dynamics has handled it. */
+  const hold = (when: 'before' | 'after') => {
+    let answer: (error?: Error) => void = () => {};
+    let held = false;
+    const reached = new Promise<void>((arrived) => {
+      const gate = new Promise<void>((resolve, reject) => { answer = (error) => (error ? reject(error) : resolve()); });
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (held || !init?.method || init.method === 'GET') return fakeHttp(url, init);
+        held = true;
+        const response = when === 'after' ? await fakeHttp(url, init) : null;
+        arrived();
+        await gate;
+        return response ?? fakeHttp(url, init);
+      });
+    });
+    return { reached, answer: (error?: Error) => answer(error) };
+  };
+  const nothing = s === person ? null : { deleted: true };
+  /** Dynamics deactivates a contact instead of deleting it. */
+  const expectGone = () => {
+    if (s === person && server) expect(server.record.statecode).toBe(1);
+    else expect(server).toBeNull();
+    expect(sqlite.prepare(`SELECT * FROM pending_deletes`).all()).toEqual([]);
+  };
+
+  it.each([['succeeds', undefined], ['fails', new TypeError('Failed to fetch')]])(
+    'stays deleted when another save was waiting and the first %s', async (_name, error) => {
+      await pulled(s);
+      await s.edit('first');
+      const held = hold('after');
+      const first = s.push();
+      await held.reached;
+      clock('10:11');
+      await s.edit('second');
+      const second = s.push();
+      await new Promise((r) => setTimeout(r, 10));
+      remove();
+      held.answer(error);
+      expect(await Promise.all([first, second])).toEqual([nothing, nothing]);
+      expect(requests).toHaveLength(1);
+      expect(server).toBeNull();
+    });
+
+  it('is also removed from Dynamics when it was being created there', async () => {
+    await pulled(s);
+    neverSent();
+    const held = hold('after');
+    const first = s.push();
+    await held.reached;
+    const second = s.push();
+    await new Promise((r) => setTimeout(r, 10));
+    remove();
+    held.answer();
+    expect(await Promise.all([first, second])).toEqual([nothing, nothing]);
+    expect(requests.map((r) => r.method)).toEqual(['POST']);
+    await sync('10:32');
+    expectGone();
+    expect(sqlite.prepare(`SELECT * FROM ${s.table}`).all()).toEqual([]);
+  });
+
+  it('is also removed from Dynamics when an update on its way made it again', async () => {
+    await pulled(s);
+    await s.edit('first');
+    const held = hold('before');
+    const push = s.push();
+    await held.reached;
+    remove();
+    held.answer();
+    expect(await push).toEqual(nothing);
+    await sync('10:32');
+    expectGone();
+  });
+
+  it('is not an error in the sync', async () => {
+    await pulled(s);
+    await s.edit('first');
+    const held = hold('before');
+    const failed = held.reached.then(() => {
+      remove();
+      held.answer(new TypeError('Failed to fetch'));
+    });
+    await sync('10:32');
+    await failed;
+    expect(useSyncStore.getState().syncErrors).toEqual([]);
+    expect(sqlite.prepare(`SELECT * FROM sync_records WHERE status NOT IN ('success')`).all()).toEqual([]);
+  });
+});
+
+it('the sync goes on with the next record after a deleted one', async () => {
+  server = null;
+  await insertFollowUp(createFollowUp({ id: 'f1', customerId: 'c1', title: 'one', createdAt: iso('08:00') }));
+  await insertFollowUp(createFollowUp({ id: 'f2', customerId: 'c1', title: 'two', createdAt: iso('08:01') }));
+  await insertFollowUp(createFollowUp({ id: 'f3', customerId: 'c1', title: 'three', createdAt: iso('08:02') }));
+  duringPush = async () => {
+    duringPush = null;
+    sqlite.exec(`DELETE FROM follow_ups WHERE id IN ('f1', 'f2')`);
+  };
+  await sync('10:02');
+  expect(requests.map((r) => r.body.subject)).toEqual(['one', 'three']);
+  expect(useSyncStore.getState().syncErrors).toEqual([]);
 });
 
 describe('a database of the previous version', () => {

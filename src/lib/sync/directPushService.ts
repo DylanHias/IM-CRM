@@ -74,26 +74,34 @@ function oneAtATime<T>(key: string, push: () => Promise<T>): Promise<T> {
 /**
  * Sends a record as it is stored now, and marks it as synced. The caller's copy can predate a later edit, or an
  * earlier push that already created the record in D365. `versions` is what Dynamics may hold, empty when unknown.
+ * Returns null when the user has deleted the record: every caller stores it first, so a missing row means just that.
  */
 function pushStored<T extends { id: string }, Row extends SyncedRow>(
   table: SyncedTable,
+  deleteType: (record: T) => string,
   record: T,
   toEntity: (row: Row) => T,
   send: (record: T, versions: T[]) => Promise<string>,
-): Promise<string> {
+): Promise<string | null> {
   return oneAtATime(`${table}:${record.id}`, async () => {
     const row = await queryStoredRow<Row>(table, record.id);
-    if (!row) return send(record, []);
+    if (!row) return null;
     await addAttempt(table, row);
-    let remoteId: string;
+    let remoteId = row.remote_id;
     try {
       remoteId = await send(toEntity(row), possibleVersions(row).map(toEntity));
+      await markRowSynced(table, row, remoteId);
     } catch (err) {
-      if (err instanceof NotAppliedError) await removeAttempt(table, row);
-      throw err;
+      if (await queryStoredRow(table, row.id)) {
+        if (err instanceof NotAppliedError) await removeAttempt(table, row);
+        throw err;
+      }
+      console.warn(`[sync] Push failed for a record in ${table} that was deleted meanwhile:`, err);
     }
-    await markRowSynced(table, row, remoteId);
-    return remoteId;
+    if (await queryStoredRow(table, row.id)) return remoteId;
+    // Deleted while it was on its way: this push may have created it in Dynamics, also again after the delete.
+    if (remoteId) await insertPendingDelete(deleteType(toEntity(row)), remoteId);
+    return null;
   });
 }
 
@@ -102,9 +110,12 @@ const contactInfoOf = async (record: { contactId: string | null }) => {
   return { contactPhone: info?.phone ?? null, contactRemoteId: info?.remoteId ?? null };
 };
 
-export function pushStoredActivity(token: string, activity: Activity, callerD365Id?: string): Promise<string> {
+const activityDeleteType = ({ type }: Activity) =>
+  type === 'call' ? 'phonecall' : type === 'note' ? 'annotation' : 'appointment';
+
+export function pushStoredActivity(token: string, activity: Activity, callerD365Id?: string): Promise<string | null> {
   const resolve = async (a: Activity) => ({ activity: a, ...(await contactInfoOf(a)) });
-  return pushStored('activities', activity, (row: ActivityRow) => rowToActivity(row), async (stored, versions) => {
+  return pushStored('activities', activityDeleteType, activity, (row: ActivityRow) => rowToActivity(row), async (stored, versions) => {
     const current = await resolve(stored);
     return getD365Adapter().pushActivity(
       token, stored, callerD365Id, current.contactPhone, current.contactRemoteId, await Promise.all(versions.map(resolve)),
@@ -112,17 +123,17 @@ export function pushStoredActivity(token: string, activity: Activity, callerD365
   });
 }
 
-export function pushStoredFollowUp(token: string, followUp: FollowUp): Promise<string> {
-  return pushStored('follow_ups', followUp, (row: FollowUpRow) => rowToFollowUp(row), (stored, versions) =>
+export function pushStoredFollowUp(token: string, followUp: FollowUp): Promise<string | null> {
+  return pushStored('follow_ups', () => 'task', followUp, (row: FollowUpRow) => rowToFollowUp(row), (stored, versions) =>
     getD365Adapter().pushFollowUp(token, stored, versions));
 }
 
-export function pushStoredContact(token: string, contact: Contact): Promise<string> {
-  return pushStored('contacts', contact, (row: ContactRow) => rowToContact(row), (stored, versions) =>
+export function pushStoredContact(token: string, contact: Contact): Promise<string | null> {
+  return pushStored('contacts', () => 'contact', contact, (row: ContactRow) => rowToContact(row), (stored, versions) =>
     getD365Adapter().pushContact(token, stored, versions));
 }
 
-export function pushStoredOpportunity(token: string, opportunity: Opportunity): Promise<string> {
+export function pushStoredOpportunity(token: string, opportunity: Opportunity): Promise<string | null> {
   const resolve = async (o: Opportunity) => {
     const [optionValues, lookupValues, { contactRemoteId }] = await Promise.all([
       resolveOpportunityOptionValues(o),
@@ -131,7 +142,7 @@ export function pushStoredOpportunity(token: string, opportunity: Opportunity): 
     ]);
     return { opportunity: o, optionValues, lookupValues, contactRemoteId };
   };
-  return pushStored('opportunities', opportunity, (row: OpportunityRow) => rowToOpportunity(row), async (stored, versions) => {
+  return pushStored('opportunities', () => 'opportunity', opportunity, (row: OpportunityRow) => rowToOpportunity(row), async (stored, versions) => {
     const current = await resolve(stored);
     return getD365Adapter().pushOpportunity(
       token, stored, current.optionValues, current.lookupValues, current.contactRemoteId, await Promise.all(versions.map(resolve)),
@@ -139,13 +150,14 @@ export function pushStoredOpportunity(token: string, opportunity: Opportunity): 
   });
 }
 
-export type DirectPushResult = { remoteId: string } | { error: string } | null;
+/** `deleted`: the user deleted the record before it was sent, so there is nothing to report. */
+export type DirectPushResult = { remoteId: string } | { deleted: true } | { error: string } | null;
 
 export async function directPushActivity(
   activity: Activity,
 ): Promise<DirectPushResult> {
   const result = await tryDirectPush(async (token) => pushStoredActivity(token, activity, await getCallerD365Id(token)));
-  if (result.success) return { remoteId: result.result };
+  if (result.success) return result.result !== null ? { remoteId: result.result } : { deleted: true };
   if (result.error) return { error: result.error };
   return null;
 }
@@ -154,7 +166,7 @@ export async function directPushFollowUp(
   followUp: FollowUp,
 ): Promise<DirectPushResult> {
   const result = await tryDirectPush((token) => pushStoredFollowUp(token, followUp));
-  if (result.success) return { remoteId: result.result };
+  if (result.success) return result.result !== null ? { remoteId: result.result } : { deleted: true };
   if (result.error) return { error: result.error };
   return null;
 }
@@ -163,7 +175,7 @@ export async function directPushContact(
   contact: Contact,
 ): Promise<{ remoteId: string } | null> {
   const result = await tryDirectPush((token) => pushStoredContact(token, contact));
-  return result.success ? { remoteId: result.result } : null;
+  return result.success && result.result !== null ? { remoteId: result.result } : null;
 }
 
 export async function directDeleteContact(
@@ -255,7 +267,7 @@ export async function directPushOpportunity(
   opportunity: Opportunity,
 ): Promise<DirectPushResult> {
   const result = await tryDirectPush((token) => pushStoredOpportunity(token, opportunity));
-  if (result.success) return { remoteId: result.result };
+  if (result.success) return result.result !== null ? { remoteId: result.result } : { deleted: true };
   if (result.error) return { error: result.error };
   return null;
 }
