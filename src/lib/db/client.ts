@@ -377,6 +377,22 @@ async function ensureTablesExist(db: Database): Promise<void> {
   `);
 
   await db.execute(`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id          TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      entity_id   TEXT NOT NULL,
+      customer_id TEXT,
+      title       TEXT NOT NULL,
+      snippet     TEXT,
+      author_id   TEXT,
+      author_name TEXT,
+      created_at  TEXT NOT NULL,
+      read_at     TEXT,
+      UNIQUE(entity_type, entity_id)
+    )
+  `);
+
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS belgium_team_users (
       id         TEXT PRIMARY KEY,
       name       TEXT NOT NULL,
@@ -1505,6 +1521,31 @@ async function runMigrations(db: Database, currentVersion: number): Promise<void
       );
     } catch (err) {
       console.error('[db] migration v55 failed:', err);
+    }
+  }
+
+  if (currentVersion < 56) {
+    try {
+      await db.execute(`
+        CREATE TABLE IF NOT EXISTS notifications (
+          id          TEXT PRIMARY KEY,
+          entity_type TEXT NOT NULL,
+          entity_id   TEXT NOT NULL,
+          customer_id TEXT,
+          title       TEXT NOT NULL,
+          snippet     TEXT,
+          author_id   TEXT,
+          author_name TEXT,
+          created_at  TEXT NOT NULL,
+          read_at     TEXT,
+          UNIQUE(entity_type, entity_id)
+        )
+      `);
+      await db.execute(
+        `UPDATE app_settings SET value = '56', updated_at = datetime('now') WHERE key = 'schema_version'`
+      );
+    } catch (err) {
+      console.error('[db] migration v56 failed:', err);
     }
   }
 }

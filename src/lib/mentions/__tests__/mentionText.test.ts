@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { formatDisplayName } from '@/lib/utils/nameUtils'
 import {
   splitMentions,
-  mentionsName,
   plainTextToEditorHtml,
   richHtmlToEditorHtml,
   editorHtmlToRichHtml,
@@ -60,7 +59,6 @@ describe('names as Dynamics may hand them back', () => {
     ['several spaces', '@Tom   Stevens'],
   ])('finds a name with %s', (_n, text) => {
     expect(matched(`hi ${text}!`, [tom])).toEqual(['t1'])
-    expect(mentionsName(`hi ${text}!`, 'Tom Stevens')).toBe(true)
   })
 
   it.each([
@@ -70,7 +68,6 @@ describe('names as Dynamics may hand them back', () => {
     for (const name of [zoe.name.normalize('NFC'), zoe.name.normalize('NFD')]) {
       const c = { ...zoe, name }
       expect(matched(`@${text}`, [c])).toEqual(['z'])
-      expect(mentionsName(`@${text}`, name)).toBe(true)
     }
   })
 
@@ -135,14 +132,12 @@ describe('multi-part names', () => {
     expect(ids(`hi @${gap}!`, [warda])).toEqual(['w1'])
     expect(plainTextToEditorHtml(`hi @${gap}!`, [warda])).toContain('data-id="w1"')
     expect(richHtmlToEditorHtml(`<p>hi @${gap.replace(/\u00a0/g, '&nbsp;')}!</p>`, [warda])).toContain('data-id="w1"')
-    expect(mentionsName(`hi @${gap}!`, warda.name)).toBe(true)
   })
 
   it('lets the longest name win and still finds the shorter one', () => {
     expect(ids('@Warda Ait Hamou', [wardaAit, warda])).toEqual(['w1'])
     expect(ids('@Warda Ait', [warda, wardaAit])).toEqual(['w2'])
     expect(ids('@Warda Ait', [warda])).toEqual([])
-    expect(mentionsName('@Warda Ait', warda.name)).toBe(false)
   })
 
   it.each(['warda', 'ait', 'ait h', 'hamou', 'warda ait h', 'HAMOU', 'a'])('filters on %j', (q) => {
@@ -155,11 +150,13 @@ describe('multi-part names', () => {
   })
 })
 
-describe('mentionsName', () => {
+describe('exact names', () => {
   it('matches exact name only', () => {
-    expect(mentionsName('hi @Dylan Hias.', 'Dylan Hias')).toBe(true)
-    expect(mentionsName('hi @Dylan Hiasx', 'Dylan Hias')).toBe(false)
-    expect(mentionsName('hi @dylan hias', 'Dylan Hias')).toBe(false)
+    const dylan: MentionColleague = { id: 'd', name: 'Dylan Hias', email: null, photo: null }
+    const found = (text: string) => splitMentions(text, [dylan]).some((s) => s.kind === 'mention')
+    expect(found('hi @Dylan Hias.')).toBe(true)
+    expect(found('hi @Dylan Hiasx')).toBe(false)
+    expect(found('hi @dylan hias')).toBe(false)
   })
 })
 

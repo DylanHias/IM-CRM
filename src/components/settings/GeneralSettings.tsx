@@ -116,7 +116,7 @@ export function GeneralSettings() {
       const { getDb } = await import('@/lib/db/client');
       const db = await getDb();
       const tables = [
-        'activities', 'follow_ups',
+        'notifications', 'activities', 'follow_ups',
         'contacts', 'opportunities', 'option_sets', 'sync_records',
         'customers',
       ];

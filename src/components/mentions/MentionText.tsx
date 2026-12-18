@@ -2,14 +2,14 @@
 
 import { createElement, Fragment, useMemo, type ReactNode } from 'react';
 import { useColleagues } from '@/hooks/useColleagues';
-import { splitMentions, type MentionColleague } from '@/lib/mentions/mentionText';
+import { HIDDEN_TAGS, splitMentions, type MentionColleague } from '@/lib/mentions/mentionText';
 import { MentionPill } from './MentionPill';
 
 const KEEP = new Set(
   ('a b blockquote br caption code col colgroup dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i img ins li ol p pre ' +
     's span strike strong sub sup table tbody td tfoot th thead tr u ul').split(' '),
 );
-const DROP = new Set('script style title template noscript iframe object textarea select'.split(' '));
+const DROP = new Set(HIDDEN_TAGS);
 // React warns about whitespace text directly inside these
 const NO_TEXT = new Set('table thead tbody tfoot tr colgroup'.split(' '));
 

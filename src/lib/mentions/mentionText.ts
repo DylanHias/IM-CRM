@@ -17,7 +17,7 @@ const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 /** Dynamics may hand names back with other whitespace or composed/decomposed accents. */
-const canonicalName = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ')
+export const canonicalName = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ')
 
 // Between the words of a name: spaces, or spaces around ONE line break. No two quantifiers can
 // take the same character, so matching stays linear.
@@ -57,8 +57,15 @@ export function splitMentions(text: string, colleagues: MentionColleague[]): Men
   return segments.length > 0 ? segments : [{ kind: 'text', text }]
 }
 
-export function mentionsName(text: string, fullName: string): boolean {
-  return buildMentionRegex([fullName]).test(text)
+/** Elements whose text the read-only view never shows. */
+export const HIDDEN_TAGS = 'script style title template noscript iframe object textarea select'.split(' ')
+
+/** Tags are matched per text node, so text in separate blocks is never glued together. */
+export function textNodesOf(body: HTMLElement): Text[] {
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text)
+  return nodes
 }
 
 /** Case-insensitive prefix match at the start of any word of the name, or of the whole name. */
@@ -93,12 +100,8 @@ export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[
   if (colleagues.length === 0) return html
   const doc = new DOMParser().parseFromString(html, 'text/html')
 
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
-  const textNodes: Text[] = []
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) textNodes.push(n as Text)
-
   let changed = false
-  for (const node of textNodes) {
+  for (const node of textNodesOf(doc.body)) {
     // the editor only allows text in code blocks
     if (node.parentElement?.closest('pre')) continue
     const segments = splitMentions(node.data, colleagues)

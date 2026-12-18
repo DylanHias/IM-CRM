@@ -1,0 +1,124 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createActivity, createOpportunity } from '@/__tests__/mocks/factories';
+
+const call = createActivity({ type: 'call', remoteId: 'call' });
+const meeting = createActivity({ remoteId: 'meeting' });
+const note = createActivity({ type: 'note', remoteId: 'note' });
+const opp = createOpportunity({ remoteId: 'opp' });
+
+const order: string[] = [];
+const scan = vi.fn();
+const getSetting = vi.fn();
+const setSetting = vi.fn();
+const updateRecord = vi.fn();
+let settings: Record<string, string>;
+
+vi.mock('@/lib/mentions/scanMentions', () => ({ scanMentionsAfterPull: (i: unknown) => scan(i) }));
+vi.mock('@/lib/utils/offlineUtils', () => ({ isTauriApp: () => true }));
+vi.mock('@/hooks/useColleagues', () => ({ invalidateColleagues: vi.fn() }));
+vi.mock('@/lib/sync/d365Adapter', () => ({
+  getD365Adapter: () => ({
+    whoAmI: async () => 'me',
+    fetchCustomers: async () => [],
+    fetchContacts: async () => [],
+    fetchPhoneCalls: async () => [call],
+    fetchAppointments: async () => [meeting],
+    fetchAnnotations: async () => [note],
+    fetchTasks: async () => [],
+    fetchOpportunities: async () => [opp],
+  }),
+}));
+vi.mock('@/lib/sync/d365UserAdapter', () => ({
+  fetchD365TeamUserIds: async () => new Set(),
+  fetchCloudBeluxSalesUsers: async () => [],
+  fetchCloudBeluxSalesUserIds: async () => new Set(),
+  fetchBelgiumTeamUsers: async () => [],
+}));
+vi.mock('@/lib/db/queries/activities', async (original) => ({
+  ...(await original<typeof import('@/lib/db/queries/activities')>()),
+  bulkUpsertActivities: async () => {
+    order.push('activities');
+    return { inserted: 3, updated: 0, skipped: 0, errors: 0 };
+  },
+}));
+vi.mock('@/lib/db/queries/opportunities', async (original) => ({
+  ...(await original<typeof import('@/lib/db/queries/opportunities')>()),
+  bulkUpsertOpportunities: async () => {
+    order.push('opportunities');
+    return { inserted: 1, updated: 0, skipped: 0, errors: 0 };
+  },
+}));
+vi.mock('@/lib/db/queries/sync', () => ({
+  insertSyncRecord: async () => 1,
+  updateSyncRecord: (...a: unknown[]) => updateRecord(...a),
+  getAppSetting: (key: string) => getSetting(key),
+  setAppSetting: (key: string, value: string) => setSetting(key, value),
+  queryRecentSyncRecords: async () => [],
+}));
+
+import { runFullSync } from '@/lib/sync/syncService';
+
+const sync = () => runFullSync('tok', { d365: true, powerBi: false, pushPending: false });
+
+describe('mention scan during a Dynamics pull', () => {
+  beforeEach(() => {
+    order.length = 0;
+    settings = { last_d365_sync: '2026-12-01T00:00:00.000Z', mentions_initialized: '1' };
+    getSetting.mockReset().mockImplementation(async (key: string) => settings[key] ?? null);
+    setSetting.mockReset().mockImplementation(async (key: string, value: string) => {
+      order.push(key);
+      settings[key] = value;
+    });
+    updateRecord.mockReset();
+    scan.mockReset().mockImplementation(async () => {
+      order.push('scan');
+      return 0;
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'time').mockImplementation(() => {});
+    vi.spyOn(console, 'timeEnd').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const expectSuccess = () => {
+    expect(updateRecord).toHaveBeenCalledWith(1, 'success', 4, 0, null);
+    expect(order).toContain('last_d365_sync');
+  };
+
+  it('scans the pulled records after they are written and before the watermark moves', async () => {
+    await sync();
+    expect(scan.mock.calls).toEqual([[{ activities: [call, meeting, note], opportunities: [opp], silent: false }]]);
+    expect(order).toEqual(['activities', 'opportunities', 'scan', 'mentions_initialized', 'last_d365_sync']);
+  });
+
+  it.each([
+    ['without a watermark', { last_d365_sync: '', mentions_initialized: '1' }],
+    ['on the first scan ever', { last_d365_sync: '2026-12-01T00:00:00.000Z' }],
+  ])('is silent %s', async (_n, stored) => {
+    settings = { ...stored } as Record<string, string>;
+    await sync();
+    expect(scan).toHaveBeenCalledWith(expect.objectContaining({ silent: true }));
+    expect(settings.mentions_initialized).toBe('1');
+  });
+
+  it('a failed scan leaves the sync successful and the feature uninitialised', async () => {
+    settings = { last_d365_sync: '2026-12-01T00:00:00.000Z' };
+    scan.mockResolvedValue(null);
+    await sync();
+    expectSuccess();
+    expect(settings.mentions_initialized).toBeUndefined();
+  });
+
+  it('an error around the scan is logged and leaves the sync successful', async () => {
+    getSetting.mockImplementation(async (key: string) => {
+      if (key === 'mentions_initialized') throw new Error('db');
+      return settings[key] ?? null;
+    });
+    await sync();
+    expectSuccess();
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('[mention]'), expect.any(Error));
+  });
+});

@@ -32,6 +32,10 @@ You can choose which parts of a sync actually run. Toggle each in **Settings > S
 
 Turning a scope off skips that part of every automatic sync; manual buttons honour your choices too.
 
+## Tags From Colleagues
+
+When a colleague tagged you with **@** in an activity or in an opportunity's customer need, a pop-up appears after the sync that brings it in. It shows who tagged you and on what. You get one pop-up per activity or opportunity; more than three at once are combined into one.
+
 ## Sync History Retention
 
 Sync history is automatically cleaned up on app start. Choose how long to keep entries in **Settings > Sync > History** (7–365 days, default 90).

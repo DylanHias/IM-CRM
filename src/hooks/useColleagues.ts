@@ -22,7 +22,7 @@ async function loadColleagues(): Promise<MentionColleague[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function getColleagues(): Promise<MentionColleague[]> {
+export function getColleagues(): Promise<MentionColleague[]> {
   if (!cache) {
     const pending = loadColleagues();
     cache = pending;

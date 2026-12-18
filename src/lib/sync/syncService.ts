@@ -25,6 +25,7 @@ import { queryPendingDeletes, removePendingDelete } from '@/lib/db/queries/pendi
 import { upsertOptionSet } from '@/lib/db/queries/optionSets';
 import { upsertLookupTable } from '@/lib/db/queries/lookupTables';
 import { insertSyncRecord, updateSyncRecord, getAppSetting, setAppSetting, queryRecentSyncRecords } from '@/lib/db/queries/sync';
+import { scanMentionsAfterPull } from '@/lib/mentions/scanMentions';
 import { useSyncStore } from '@/store/syncStore';
 import { useOptionSetStore } from '@/store/optionSetStore';
 import { useLookupTableStore } from '@/store/lookupTableStore';
@@ -301,6 +302,16 @@ async function syncD365(token: string): Promise<void> {
     errors += opportunityResult.errors;
     processed += opportunities.length;
     console.log(`[sync] Opportunities: ${opportunities.length} fetched, ${opportunityResult.inserted} inserted, ${opportunityResult.updated} updated, ${opportunityResult.skipped} skipped, ${opportunityResult.errors} errors`);
+
+    // --- Mentions of the signed-in user ---
+    try {
+      // Nothing to compare with yet: store what is found as read instead of flooding the user.
+      const silent = !lastSyncTs || (await getAppSetting('mentions_initialized')) !== '1';
+      const found = await scanMentionsAfterPull({ activities: allActivities, opportunities, silent });
+      if (found !== null) await setAppSetting('mentions_initialized', '1');
+    } catch (err) {
+      console.error('[mention] Scan after sync failed:', err);
+    }
 
     // --- Post-sync derives ---
     emitProgress('Finishing up...', grandTotal, grandTotal);

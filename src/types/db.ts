@@ -190,6 +190,19 @@ export interface CloudBeluxUserRow {
   synced_at: string;
 }
 
+export interface NotificationRow {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  customer_id: string | null;
+  title: string;
+  snippet: string | null;
+  author_id: string | null;
+  author_name: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
 export interface BelgiumTeamUserRow {
   id: string;
   name: string;

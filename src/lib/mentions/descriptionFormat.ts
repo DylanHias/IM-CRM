@@ -23,8 +23,12 @@ const BLOCKS = new Set('p div li ul ol h1 h2 h3 h4 h5 h6 blockquote pre tr table
 const BLOCK_SELECTOR = Array.from(BLOCKS).join(',');
 const SKIP = new Set('style script template title'.split(' '));
 
+export const parseBody = (html: string): HTMLElement => new DOMParser().parseFromString(html, 'text/html').body;
+
 /** Html to text: one line per block, `<br>` inside a line, empty paragraphs as blank lines. */
-export function richToPlain(html: string): string {
+export const richToPlain = (html: string): string => bodyToPlain(parseBody(html));
+
+export function bodyToPlain(body: HTMLElement): string {
   const lines: string[] = [];
   let cur: string | null = null;
   const flush = () => {
@@ -68,7 +72,7 @@ export function richToPlain(html: string): string {
       }
     });
   };
-  walk(new DOMParser().parseFromString(html, 'text/html').body);
+  walk(body);
   flush();
   return lines.join('\n');
 }
