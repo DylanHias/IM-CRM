@@ -216,7 +216,7 @@ async function syncD365(token: string): Promise<void> {
     // Keep total=0 (indeterminate) until we know all record counts after the parallel fetch
     emitProgress('Fetching from Dynamics 365...', 0, 0);
     console.time('[sync] fetch:parallel');
-    const [contacts, phoneCalls, appointments, annotations, tasks, opportunities] = await Promise.all([
+    const fetched = await Promise.all([
       adapter.fetchContacts(token, localCustomerIds, lastSyncTs),
       adapter.fetchPhoneCalls(token, localCustomerIds, lastSyncTs).catch((err: unknown) => {
         console.error('[sync] Failed to fetch phone calls:', err instanceof Error ? err.message : err);
@@ -248,7 +248,18 @@ async function syncD365(token: string): Promise<void> {
         }),
     ]);
     console.timeEnd('[sync] fetch:parallel');
-    console.log(`[sync] Fetched: ${contacts.length} contacts, ${phoneCalls.length} calls, ${appointments.length} appointments, ${annotations.length} annotations, ${tasks.length} tasks, ${opportunities.length} opportunities`);
+
+    // A delete still on its way to Dynamics wins over the copy just fetched. An unreadable queue fails the sync
+    // on purpose: nothing below is written and the watermark stays, so the next sync fetches it all again.
+    const queuedDeletes = new Set((await queryPendingDeletes()).map((d) => `${d.entityType}:${d.remoteId}`));
+    const notDeleted = (entityType: string) => (r: { remoteId: string | null }) => !queuedDeletes.has(`${entityType}:${r.remoteId}`);
+    const contacts = fetched[0].filter(notDeleted('contact'));
+    const phoneCalls = fetched[1].filter(notDeleted('phonecall'));
+    const appointments = fetched[2].filter(notDeleted('appointment'));
+    const annotations = fetched[3].filter(notDeleted('annotation'));
+    const tasks = fetched[4].filter(notDeleted('task'));
+    const opportunities = fetched[5].filter(notDeleted('opportunity'));
+    console.log(`[sync] Fetched (without ${queuedDeletes.size} queued deletes): ${contacts.length} contacts, ${phoneCalls.length} calls, ${appointments.length} appointments, ${annotations.length} annotations, ${tasks.length} tasks, ${opportunities.length} opportunities`);
 
     const totalFetched = contacts.length + phoneCalls.length + appointments.length + annotations.length + tasks.length + opportunities.length;
     // Now we know the full total — set it once so the bar never goes backwards

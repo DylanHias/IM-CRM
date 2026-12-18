@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { Activity, Contact, FollowUp, Opportunity } from '@/types/entities';
+import type { Activity, ActivityType, Contact, FollowUp, Opportunity } from '@/types/entities';
 
 /** The real sync, schema and queries on an in-memory SQLite; only Dynamics is fake. */
 interface Sqlite {
@@ -24,6 +24,7 @@ const numbered = (sql: string) => sql.replace(/\$(\d+)/g, '?$1');
 
 /** Dynamics: what it holds, and whether it accepts pushes. */
 const dynamics = { records: [] as ServerRecord[], rejectsPush: false };
+const notify = vi.fn();
 
 vi.mock('@tauri-apps/plugin-sql', () => ({
   default: {
@@ -38,7 +39,11 @@ vi.mock('@tauri-apps/plugin-sql', () => ({
 }));
 vi.mock('@/lib/utils/offlineUtils', () => ({ isTauriApp: () => true, isOnline: () => true }));
 vi.mock('@/lib/auth/authHelpers', () => ({ getAccessToken: async () => 'tok' }));
-vi.mock('@/hooks/useColleagues', () => ({ invalidateColleagues: vi.fn(), getColleagues: async () => [] }));
+vi.mock('@/hooks/useColleagues', () => ({
+  invalidateColleagues: vi.fn(),
+  getColleagues: async () => [{ id: 'me', name: 'Dylan Hias', email: null, photo: null }],
+}));
+vi.mock('@/lib/notify', () => ({ notify: (...a: unknown[]) => notify(...a) }));
 vi.mock('@/lib/sync/d365UserAdapter', () => ({
   fetchD365TeamUserIds: async () => new Set(),
   fetchCloudBeluxSalesUsers: async () => [],
@@ -50,6 +55,11 @@ vi.mock('@/lib/sync/d365Adapter', () => {
     dynamics.records
       .filter((r) => r.kind === kind && (!since || r.record.updatedAt > since))
       .map(({ record }) => ({ ...record, id: kind === 'contact' ? record.remoteId : crypto.randomUUID() }));
+  const pullActivities = async (types: ActivityType[], since?: string) =>
+    (await pull('activity', since)).filter((r) => 'type' in r && types.includes(r.type));
+  const remove = async (_token: string, remoteId: string) => {
+    dynamics.records = dynamics.records.filter((r) => r.record.remoteId !== remoteId);
+  };
   const push = (kind: Kind) => async (_token: string, record: Entity) => {
     if (dynamics.rejectsPush) throw new Error('400');
     const stored = { kind, record: { ...record, updatedAt: new Date().toISOString() } };
@@ -62,16 +72,20 @@ vi.mock('@/lib/sync/d365Adapter', () => {
       fetchOptionSets: async () => [],
       fetchLookupTables: async () => [],
       fetchCustomers: async () => [],
-      fetchPhoneCalls: async () => [],
-      fetchAnnotations: async () => [],
+      fetchPhoneCalls: (_t: string, _c: unknown, since?: string) => pullActivities(['call'], since),
+      fetchAnnotations: (_t: string, _c: unknown, since?: string) => pullActivities(['note'], since),
       fetchContacts: (_t: string, _c: unknown, since?: string) => pull('contact', since),
-      fetchAppointments: (_t: string, _c: unknown, since?: string) => pull('activity', since),
+      fetchAppointments: (_t: string, _c: unknown, since?: string) => pullActivities(['meeting', 'visit'], since),
       fetchTasks: (_t: string, _c: unknown, since?: string) => pull('followup', since),
       fetchOpportunities: (_t: string, _c: unknown, _o: unknown, since?: string) => pull('opportunity', since),
       pushContact: push('contact'),
       pushActivity: push('activity'),
       pushFollowUp: push('followup'),
       pushOpportunity: push('opportunity'),
+      deleteContact: remove,
+      deleteActivity: remove,
+      deleteFollowUp: remove,
+      deleteOpportunity: remove,
     }),
   };
 });
@@ -80,6 +94,8 @@ import { createActivity, createContact, createFollowUp, createOpportunity } from
 import { initDb } from '@/lib/db/client';
 import { updateActivity, upsertPulledActivity } from '@/lib/db/queries/activities';
 import { upsertContact, upsertContactBulk } from '@/lib/db/queries/contacts';
+import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
+import { getAppSetting } from '@/lib/db/queries/sync';
 import { updateFollowUp, upsertPulledFollowUp } from '@/lib/db/queries/followups';
 import { updateOpportunity, upsertPulledOpportunity } from '@/lib/db/queries/opportunities';
 import { directPushActivity, directPushContact, directPushFollowUp, directPushOpportunity } from '@/lib/sync/directPushService';
@@ -92,6 +108,8 @@ const base = { remoteId: 'r1', customerId: 'c1', syncStatus: 'synced' as const }
 interface Scenario {
   kind: Kind;
   table: string;
+  /** How a queued delete names this kind of record. */
+  deleteType: string;
   column: string;
   make: (value: string, updatedAt: string) => Entity;
   /** What the edit form does: store the edit, then push it straight away. */
@@ -106,28 +124,28 @@ const opportunity = (subject: string, over: Partial<Opportunity> = {}) => create
 
 const scenarios: Scenario[] = [
   {
-    kind: 'activity', table: 'activities', column: 'subject',
+    kind: 'activity', table: 'activities', deleteType: 'appointment', column: 'subject',
     make: (v, updatedAt) => activity(v, { updatedAt }),
     save: (id, v) => updateActivity(activity(v, { id })),
     push: (id, v) => directPushActivity(activity(v, { id })),
     upsertOne: (v, updatedAt) => upsertPulledActivity(activity(v, { updatedAt })),
   },
   {
-    kind: 'followup', table: 'follow_ups', column: 'title',
+    kind: 'followup', table: 'follow_ups', deleteType: 'task', column: 'title',
     make: (v, updatedAt) => followUp(v, { updatedAt }),
     save: (id, v) => updateFollowUp(followUp(v, { id })),
     push: (id, v) => directPushFollowUp(followUp(v, { id })),
     upsertOne: (v, updatedAt) => upsertPulledFollowUp(followUp(v, { updatedAt })),
   },
   {
-    kind: 'contact', table: 'contacts', column: 'job_title',
+    kind: 'contact', table: 'contacts', deleteType: 'contact', column: 'job_title',
     make: (v, updatedAt) => contact(v, { updatedAt }),
     save: (id, v) => upsertContact(contact(v, { id, syncStatus: 'pending', updatedAt: new Date().toISOString() })),
     push: (id, v) => directPushContact(contact(v, { id })),
     upsertOne: (v, updatedAt) => upsertContactBulk(contact(v, { updatedAt })),
   },
   {
-    kind: 'opportunity', table: 'opportunities', column: 'subject',
+    kind: 'opportunity', table: 'opportunities', deleteType: 'opportunity', column: 'subject',
     make: (v, updatedAt) => opportunity(v, { updatedAt }),
     save: (id, v) => updateOpportunity(opportunity(v, { id })),
     push: (id, v) => directPushOpportunity(opportunity(v, { id })),
@@ -150,15 +168,17 @@ beforeEach(async () => {
   sqlite.exec(`DELETE FROM notifications; DELETE FROM pending_deletes; DELETE FROM sync_records;
     DELETE FROM activities; DELETE FROM follow_ups; DELETE FROM contacts; DELETE FROM opportunities; DELETE FROM customers;
     INSERT INTO customers (id, name, synced_at) VALUES ('c1', 'Acme', '2026-01-01');
+    INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mentions_initialized', '1');
     UPDATE app_settings SET value = '${iso('09:30')}' WHERE key = 'last_d365_sync'`);
   Object.assign(dynamics, { records: [], rejectsPush: false });
+  notify.mockReset();
 });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
-describe.each(scenarios)('sync of a changed $kind', ({ kind, table, column, make, save, push, upsertOne }) => {
+describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, column, make, save, push, upsertOne }) => {
   const onServer = (value: string, time: string) => {
     dynamics.records = [{ kind, record: make(value, iso(time)) }];
   };
@@ -217,5 +237,60 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, column, make
     await sync('10:32');
     expect(rows()).toHaveLength(2);
     expect(rows()).toContainEqual({ value: 'created here', status: 'error' });
+  });
+
+  it('keeps a record deleted here away when it changed after the last sync', async () => {
+    onServer('colleague', '10:10');
+    await insertPendingDelete(deleteType, 'r1');
+    await sync('10:32');
+    expect(rows()).toEqual([]);
+    expect(dynamics.records).toEqual([]);
+    await sync('11:02');
+    expect(rows()).toEqual([]);
+  });
+
+  it('still pulls a record when the queued delete is for another type or id', async () => {
+    onServer('server', '10:10');
+    await insertPendingDelete(deleteType === 'task' ? 'contact' : 'task', 'r1');
+    await insertPendingDelete(deleteType, 'r2');
+    await sync('10:32', false);
+    expect(rows()).toEqual([{ value: 'server', status: 'synced' }]);
+  });
+
+  it('writes nothing and fetches again next time when the queued deletes cannot be read', async () => {
+    onServer('server', '10:10');
+    sqlite.exec('ALTER TABLE pending_deletes RENAME TO unreadable');
+    try {
+      await sync('10:32', false);
+    } finally {
+      sqlite.exec('ALTER TABLE unreadable RENAME TO pending_deletes');
+    }
+    expect(rows()).toEqual([]);
+    expect(await getAppSetting('last_d365_sync')).toBe(iso('09:30'));
+    expect(sqlite.prepare('SELECT status FROM sync_records').all().map((r) => r.status)).toEqual(['error']);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('[sync]'), expect.any(Error));
+
+    await sync('11:02', false);
+    expect(rows()).toEqual([{ value: 'server', status: 'synced' }]);
+  });
+});
+
+describe('sync of an activity that was deleted here', () => {
+  it.each<[ActivityType, string]>([
+    ['call', 'phonecall'],
+    ['meeting', 'appointment'],
+    ['visit', 'appointment'],
+    ['note', 'annotation'],
+  ])('keeps a %s away and does not notify about a tag in it', async (type, deleteType) => {
+    const tagged = (remoteId: string) => ({
+      kind: 'activity' as const,
+      record: activity(remoteId, { type, remoteId, description: '<p>@Dylan Hias</p>', updatedAt: iso('10:10') }),
+    });
+    dynamics.records = [tagged('deleted'), tagged('kept')];
+    await insertPendingDelete(deleteType, 'deleted');
+    await sync('10:32');
+    expect(sqlite.prepare('SELECT remote_id AS id FROM activities').all().map((r) => r.id)).toEqual(['kept']);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(sqlite.prepare('SELECT id FROM notifications').all()).toHaveLength(1);
   });
 });
