@@ -11,7 +11,7 @@ import {
   insertNotificationIfAbsent,
   markAllNotificationsRead,
   markNotificationRead,
-  pruneNotifications,
+  queryLocalMentionTexts,
   queryRecentNotifications,
   queryRecordsByRemoteId,
   queryUnreadNotificationCount,
@@ -80,7 +80,7 @@ describe('notifications', () => {
     expect(await queryRecentNotifications()).toEqual([notification]);
     const [sql, params] = select.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('ORDER BY created_at DESC');
-    expect(params).toEqual([30]);
+    expect(params).toEqual([expect.any(String), 30]);
   });
 
   it('counts unread', async () => {
@@ -99,12 +99,25 @@ describe('notifications', () => {
     expect(all[1]).toEqual([expect.any(String)]);
   });
 
-  it('prunes rows older than 90 days', async () => {
+  it('leaves rows older than 90 days out of the list and the count', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-18T12:00:00.000Z'));
-    await pruneNotifications();
-    expect(execute.mock.calls[0][0]).toContain('DELETE FROM notifications WHERE created_at < $1');
-    expect(execute.mock.calls[0][1]).toEqual(['2026-09-19T12:00:00.000Z']);
+    await queryRecentNotifications();
+    await queryUnreadNotificationCount();
+    for (const [sql, params] of select.mock.calls as [string, unknown[]][]) {
+      expect(sql).toContain('created_at >= $1');
+      expect(params[0]).toBe('2026-09-19T12:00:00.000Z');
+    }
+  });
+
+  it('reads the local texts of both kinds of record', async () => {
+    select
+      .mockResolvedValueOnce([{ id: 'a1', type: 'call', text: '@x', customer_id: 'c1', customer_name: 'Acme' }])
+      .mockResolvedValueOnce([{ id: 'o1', type: null, text: '@y', customer_id: 'c2', customer_name: null }]);
+    expect(await queryLocalMentionTexts()).toEqual([
+      { entityType: 'activity', id: 'a1', activityType: 'call', text: '@x', customerId: 'c1', customerName: 'Acme' },
+      { entityType: 'opportunity', id: 'o1', activityType: null, text: '@y', customerId: 'c2', customerName: null },
+    ]);
   });
 
   describe('queryRecordsByRemoteId', () => {

@@ -34,15 +34,32 @@ const buildMentionRegex = (names: string[]) =>
     'gu',
   )
 
-export function splitMentions(text: string, colleagues: MentionColleague[]): MentionSegment[] {
-  if (colleagues.length === 0) return [{ kind: 'text', text }]
+interface Matcher {
+  byName: Map<string, MentionColleague>
+  regex: RegExp
+}
+const matchers = new WeakMap<MentionColleague[], Matcher>()
+
+/** Building the pattern costs far more than using it, so it is kept per list; lists are never changed in place. */
+function matcherFor(colleagues: MentionColleague[]): Matcher {
+  const known = matchers.get(colleagues)
+  if (known) return known
 
   const byName = new Map<string, MentionColleague>()
   for (const c of colleagues) if (!byName.has(canonicalName(c.name))) byName.set(canonicalName(c.name), c)
 
   // longest first so "Tom Stevens-Jones" beats "Tom Stevens"
   const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length)
-  const regex = buildMentionRegex(names)
+  const matcher = { byName, regex: buildMentionRegex(names) }
+  matchers.set(colleagues, matcher)
+  return matcher
+}
+
+export function splitMentions(text: string, colleagues: MentionColleague[]): MentionSegment[] {
+  if (colleagues.length === 0 || !text.includes('@')) return [{ kind: 'text', text }]
+
+  const { byName, regex } = matcherFor(colleagues)
+  regex.lastIndex = 0 // shared between calls
 
   const segments: MentionSegment[] = []
   let last = 0

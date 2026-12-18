@@ -2,9 +2,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { getColleagues } from '@/hooks/useColleagues';
 import {
   insertNotificationIfAbsent,
-  pruneNotifications,
+  queryLocalMentionTexts,
   queryRecordsByRemoteId,
   type AppNotification,
+  type LocalRecord,
   type NotificationEntity,
 } from '@/lib/db/queries/notifications';
 import { bodyToPlain, parseBody, viewDescription, type DescriptionMode } from '@/lib/mentions/descriptionFormat';
@@ -24,6 +25,7 @@ import type { Activity, ActivityType, Opportunity } from '@/types/entities';
 const SNIPPET_LENGTH = 140;
 const SNIPPET_LEAD = 40;
 const MAX_TOASTS = 3;
+const UNKNOWN_NAME = 'Unknown'; // what the Dynamics adapter fills in for a missing name
 const TYPE_LABELS: Record<ActivityType, string> = { call: 'Call', meeting: 'Meeting', visit: 'Visit', note: 'Note' };
 
 interface Me {
@@ -40,6 +42,8 @@ export interface MentionMatch {
   snippet: string;
   authorId: string | null;
   authorName: string | null;
+  /** I edited the record last, so I know about the tag; who wrote it is unknown. */
+  own: boolean;
 }
 
 const sameName = (a: string, b: string) => canonicalName(a) === canonicalName(b);
@@ -47,7 +51,7 @@ const sameName = (a: string, b: string) => canonicalName(a) === canonicalName(b)
 function authorOf(r: Activity | Opportunity): { id: string | null; name: string | null } {
   if (r.modifiedById || r.modifiedByName) return { id: r.modifiedById ?? null, name: r.modifiedByName ?? null };
   if (!r.createdById) return { id: null, name: null };
-  return { id: r.createdById, name: formatDisplayName(r.createdByName) };
+  return { id: r.createdById, name: r.createdByName === UNKNOWN_NAME ? null : formatDisplayName(r.createdByName) };
 }
 
 function isMe(author: { id: string | null; name: string | null }, me: Me): boolean {
@@ -93,7 +97,7 @@ function snippetOf(marked: string): string {
 
 /** Reads the text as `MentionText` shows it; returns the snippet around my first mention, or null. */
 function findSnippet(text: string, mode: DescriptionMode, me: Me, colleagues: MentionColleague[]): string | null {
-  if (!/[@&]/.test(text)) return null; // "@" may be stored as an entity
+  if (!/@|&#|&commat/.test(text)) return null; // html may hold the "@" as an entity
   if (mode === 'plain') {
     const marked = markMention(text.split(MARK).join(''), me, colleagues);
     return marked === null ? null : snippetOf(marked);
@@ -109,6 +113,17 @@ function findSnippet(text: string, mode: DescriptionMode, me: Me, colleagues: Me
   return null;
 }
 
+const describe = (type: ActivityType | null, text: string) =>
+  type
+    ? { typeLabel: TYPE_LABELS[type], ...viewDescription(type, text) }
+    : { typeLabel: 'Opportunity', text, mode: 'plain' as const };
+
+/** The full list, so that a longer name is never mistaken for mine, and me. */
+const withMe = (colleagues: MentionColleague[], me: Me): MentionColleague[] =>
+  colleagues.some((c) => sameName(c.name, me.name))
+    ? colleagues
+    : [...colleagues, { id: me.id ?? '', name: me.name, email: null, photo: null }];
+
 export function findMentionNotifications(input: {
   activities: Activity[];
   opportunities: Opportunity[];
@@ -116,32 +131,28 @@ export function findMentionNotifications(input: {
   colleagues: MentionColleague[];
 }): MentionMatch[] {
   const { activities, opportunities, me } = input;
-  // the full list, so that a longer name is never mistaken for mine
-  const colleagues = input.colleagues.some((c) => sameName(c.name, me.name))
-    ? input.colleagues
-    : [...input.colleagues, { id: me.id ?? '', name: me.name, email: null, photo: null }];
+  const colleagues = withMe(input.colleagues, me);
 
   const matches: MentionMatch[] = [];
-  const check = (
-    record: Activity | Opportunity,
-    entityType: NotificationEntity,
-    typeLabel: string,
-    { text, mode }: { text: string; mode: DescriptionMode },
-  ) => {
-    const author = authorOf(record);
-    if (!record.remoteId || isMe(author, me)) return;
+  const check = (record: Activity | Opportunity, type: ActivityType | null, stored: string | null) => {
+    if (!record.remoteId || !stored) return;
+    const { typeLabel, text, mode } = describe(type, stored);
     const snippet = findSnippet(text, mode, me, colleagues);
     if (snippet === null) return;
+    const author = authorOf(record);
+    const own = isMe(author, me);
     matches.push({
-      entityType, remoteId: record.remoteId, typeLabel, snippet, authorId: author.id, authorName: author.name,
+      entityType: type ? 'activity' : 'opportunity',
+      remoteId: record.remoteId,
+      typeLabel,
+      snippet,
+      authorId: own ? null : author.id,
+      authorName: own ? null : author.name,
+      own,
     });
   };
-  for (const a of activities) {
-    if (a.description) check(a, 'activity', TYPE_LABELS[a.type], viewDescription(a.type, a.description));
-  }
-  for (const o of opportunities) {
-    if (o.customerNeed) check(o, 'opportunity', 'Opportunity', { text: o.customerNeed, mode: 'plain' });
-  }
+  for (const a of activities) check(a, a.type, a.description);
+  for (const o of opportunities) check(o, null, o.customerNeed);
   return matches;
 }
 
@@ -154,21 +165,54 @@ function resolveMe(colleagues: MentionColleague[]): Me | null {
 
 /**
  * Notifies the signed-in user about pulled records that tag them. `silent` stores them as read, without a toast.
- * Returns the number of new notifications, or null when the scan failed. Never throws.
+ * `includeLocal` also stores every match already in the local database as read, so that a later edit of an
+ * old record isn't mistaken for a new tag.
+ * Returns the number of new notifications, or null when any part of the scan failed. Never throws.
  */
 export async function scanMentionsAfterPull(input: {
   activities: Activity[];
   opportunities: Opportunity[];
   silent: boolean;
+  includeLocal: boolean;
 }): Promise<number | null> {
-  const { activities, opportunities, silent } = input;
+  const { activities, opportunities, silent, includeLocal } = input;
   try {
-    const colleagues = await getColleagues();
-    const me = resolveMe(colleagues);
+    const known = await getColleagues();
+    const me = resolveMe(known);
     if (!me) {
       console.error('[mention] Scan skipped: the name of the signed-in user is unknown');
       return null;
     }
+    const colleagues = withMe(known, me);
+
+    const now = new Date().toISOString();
+    const added: AppNotification[] = [];
+    let failed = false;
+    const store = async (
+      match: Omit<MentionMatch, 'remoteId' | 'own'>,
+      record: LocalRecord,
+      read: boolean,
+    ): Promise<void> => {
+      const notification: AppNotification = {
+        id: uuidv4(),
+        entityType: match.entityType,
+        entityId: record.id,
+        customerId: record.customerId,
+        title: record.customerName ? `${match.typeLabel} · ${record.customerName}` : match.typeLabel,
+        snippet: match.snippet,
+        authorId: match.authorId,
+        authorName: match.authorName,
+        createdAt: now,
+        readAt: read ? now : null,
+      };
+      try {
+        if (await insertNotificationIfAbsent(notification)) added.push(notification);
+      } catch (err) {
+        // the pull won't offer these records again, so one bad row must not cost the others
+        console.error(`[mention] Failed to store notification for ${match.entityType} ${record.id}:`, err);
+        failed = true;
+      }
+    };
 
     const matches = findMentionNotifications({ activities, opportunities, me, colleagues });
     const remoteIds = (type: NotificationEntity) => matches.filter((m) => m.entityType === type).map((m) => m.remoteId);
@@ -176,39 +220,28 @@ export async function scanMentionsAfterPull(input: {
       activity: await queryRecordsByRemoteId('activity', remoteIds('activity')),
       opportunity: await queryRecordsByRemoteId('opportunity', remoteIds('opportunity')),
     };
-
-    const now = new Date().toISOString();
-    const added: AppNotification[] = [];
-    let failed = false;
     for (const m of matches) {
       const record = records[m.entityType].get(m.remoteId);
-      if (!record) continue;
-      const notification: AppNotification = {
-        id: uuidv4(),
-        entityType: m.entityType,
-        entityId: record.id,
-        customerId: record.customerId,
-        title: record.customerName ? `${m.typeLabel} · ${record.customerName}` : m.typeLabel,
-        snippet: m.snippet,
-        authorId: m.authorId,
-        authorName: m.authorName,
-        createdAt: now,
-        readAt: silent ? now : null,
-      };
+      if (record) await store(m, record, silent || m.own);
+    }
+
+    if (includeLocal) {
       try {
-        if (await insertNotificationIfAbsent(notification)) added.push(notification);
+        for (const r of await queryLocalMentionTexts()) {
+          const { typeLabel, text, mode } = describe(r.activityType, r.text);
+          const snippet = findSnippet(text, mode, me, colleagues);
+          if (snippet === null) continue;
+          await store({ entityType: r.entityType, typeLabel, snippet, authorId: null, authorName: null }, r, true);
+        }
       } catch (err) {
-        // the pull won't offer these records again, so one bad row must not cost the others
-        console.error(`[mention] Failed to store notification for ${m.entityType} ${record.id}:`, err);
+        console.error('[mention] Scan of local records failed:', err);
         failed = true;
       }
     }
 
-    if (!silent) {
-      if (added.length > MAX_TOASTS) notify(`${added.length} new mentions`);
-      else for (const n of added) notify(`${n.authorName ?? 'A colleague'} tagged you`, { description: n.title });
-    }
-    await pruneNotifications();
+    const unread = added.filter((n) => n.readAt === null);
+    if (unread.length > MAX_TOASTS) notify(`${unread.length} new mentions`);
+    else for (const n of unread) notify(`${n.authorName ?? 'A colleague'} tagged you`, { description: n.title });
     return failed ? null : added.length;
   } catch (err) {
     console.error('[mention] Scan failed:', err);

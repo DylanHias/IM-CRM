@@ -1,5 +1,6 @@
 import { getDb } from '@/lib/db/client';
 import type { NotificationRow } from '@/types/db';
+import type { ActivityType } from '@/types/entities';
 
 export type NotificationEntity = 'activity' | 'opportunity';
 
@@ -45,11 +46,14 @@ export async function insertNotificationIfAbsent(n: AppNotification): Promise<bo
   return result.rowsAffected > 0;
 }
 
+/** Older rows are hidden, never deleted: they are the memory that a record was already notified. */
+const visibleSince = () => new Date(Date.now() - 90 * 86_400_000).toISOString();
+
 export async function queryRecentNotifications(limit = 30): Promise<AppNotification[]> {
   const db = await getDb();
   const rows = await db.select<NotificationRow[]>(
-    `SELECT * FROM notifications ORDER BY created_at DESC LIMIT $1`,
-    [limit],
+    `SELECT * FROM notifications WHERE created_at >= $1 ORDER BY created_at DESC LIMIT $2`,
+    [visibleSince(), limit],
   );
   return rows.map(rowToNotification);
 }
@@ -57,7 +61,8 @@ export async function queryRecentNotifications(limit = 30): Promise<AppNotificat
 export async function queryUnreadNotificationCount(): Promise<number> {
   const db = await getDb();
   const rows = await db.select<{ count: number }[]>(
-    `SELECT COUNT(*) as count FROM notifications WHERE read_at IS NULL`,
+    `SELECT COUNT(*) as count FROM notifications WHERE created_at >= $1 AND read_at IS NULL`,
+    [visibleSince()],
   );
   return rows[0]?.count ?? 0;
 }
@@ -73,12 +78,6 @@ export async function markNotificationRead(id: string): Promise<void> {
 export async function markAllNotificationsRead(): Promise<void> {
   const db = await getDb();
   await db.execute(`UPDATE notifications SET read_at = $1 WHERE read_at IS NULL`, [new Date().toISOString()]);
-}
-
-export async function pruneNotifications(olderThanDays = 90): Promise<void> {
-  const db = await getDb();
-  const cutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
-  await db.execute(`DELETE FROM notifications WHERE created_at < $1`, [cutoff]);
 }
 
 export interface LocalRecord {
@@ -114,4 +113,38 @@ export async function queryRecordsByRemoteId(
     }
   }
   return found;
+}
+
+export interface LocalMentionText extends LocalRecord {
+  entityType: NotificationEntity;
+  /** null for an opportunity. */
+  activityType: ActivityType | null;
+  text: string;
+}
+
+/** Every local text that can hold a tag; an "@" may be stored as an html entity. */
+export async function queryLocalMentionTexts(): Promise<LocalMentionText[]> {
+  const db = await getDb();
+  const load = async (entityType: NotificationEntity, type: string, text: string): Promise<LocalMentionText[]> => {
+    const rows = await db.select<
+      { id: string; type: ActivityType | null; text: string; customer_id: string | null; customer_name: string | null }[]
+    >(
+      `SELECT r.id, ${type} AS type, ${text} AS text, r.customer_id, c.name AS customer_name
+       FROM ${ENTITY_TABLE[entityType]} r
+       LEFT JOIN customers c ON c.id = r.customer_id
+       WHERE ${text} LIKE '%@%' OR ${text} LIKE '%&#%' OR ${text} LIKE '%&commat%'`,
+    );
+    return rows.map((row) => ({
+      entityType,
+      id: row.id,
+      activityType: row.type,
+      text: row.text,
+      customerId: row.customer_id,
+      customerName: row.customer_name,
+    }));
+  };
+  return [
+    ...(await load('activity', 'r.type', 'r.description')),
+    ...(await load('opportunity', 'NULL', 'r.customer_need')),
+  ];
 }

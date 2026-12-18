@@ -150,6 +150,29 @@ describe('multi-part names', () => {
   })
 })
 
+describe('matcher reuse', () => {
+  it('gives the same result on every call and per list', () => {
+    const list = [tom]
+    const first = splitMentions('@Tom Stevens and @Tom Stevens', list)
+    expect(first.filter((s) => s.kind === 'mention')).toHaveLength(2)
+    expect(splitMentions('@Tom Stevens and @Tom Stevens', list)).toEqual(first)
+    expect(splitMentions('@Tom Stevens', list)).toHaveLength(1)
+    expect(splitMentions('@Tom Stevens-Jones', [tom, tomJones])).toEqual([
+      { kind: 'mention', colleague: tomJones, matched: '@Tom Stevens-Jones' },
+    ])
+  })
+
+  it('builds the pattern once per list', () => {
+    const list = Array.from({ length: 300 }, (_, i) => ({ ...tom, id: `${i}`, name: `Tom Stevens${i}` }))
+    let reads = 0
+    const counted = list.map((c) => ({ ...c, get name() { reads++; return c.name } }))
+    splitMentions('@Tom Stevens7', counted)
+    const once = reads
+    splitMentions('@Tom Stevens8', counted)
+    expect(reads).toBe(once)
+  })
+})
+
 describe('exact names', () => {
   it('matches exact name only', () => {
     const dylan: MentionColleague = { id: 'd', name: 'Dylan Hias', email: null, photo: null }

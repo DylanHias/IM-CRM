@@ -306,8 +306,9 @@ async function syncD365(token: string): Promise<void> {
     // --- Mentions of the signed-in user ---
     try {
       // Nothing to compare with yet: store what is found as read instead of flooding the user.
-      const silent = !lastSyncTs || (await getAppSetting('mentions_initialized')) !== '1';
-      const found = await scanMentionsAfterPull({ activities: allActivities, opportunities, silent });
+      const includeLocal = (await getAppSetting('mentions_initialized')) !== '1';
+      const silent = !lastSyncTs || includeLocal;
+      const found = await scanMentionsAfterPull({ activities: allActivities, opportunities, silent, includeLocal });
       if (found !== null) await setAppSetting('mentions_initialized', '1');
     } catch (err) {
       console.error('[mention] Scan after sync failed:', err);

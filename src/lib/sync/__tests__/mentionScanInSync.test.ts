@@ -90,17 +90,17 @@ describe('mention scan during a Dynamics pull', () => {
 
   it('scans the pulled records after they are written and before the watermark moves', async () => {
     await sync();
-    expect(scan.mock.calls).toEqual([[{ activities: [call, meeting, note], opportunities: [opp], silent: false }]]);
+    expect(scan.mock.calls).toEqual([[{ activities: [call, meeting, note], opportunities: [opp], silent: false, includeLocal: false }]]);
     expect(order).toEqual(['activities', 'opportunities', 'scan', 'mentions_initialized', 'last_d365_sync']);
   });
 
   it.each([
-    ['without a watermark', { last_d365_sync: '', mentions_initialized: '1' }],
-    ['on the first scan ever', { last_d365_sync: '2026-12-01T00:00:00.000Z' }],
-  ])('is silent %s', async (_n, stored) => {
+    ['without a watermark', { last_d365_sync: '', mentions_initialized: '1' }, false],
+    ['on the first scan ever, which covers local records too', { last_d365_sync: '2026-12-01T00:00:00.000Z' }, true],
+  ])('is silent %s', async (_n, stored, includeLocal) => {
     settings = { ...stored } as Record<string, string>;
     await sync();
-    expect(scan).toHaveBeenCalledWith(expect.objectContaining({ silent: true }));
+    expect(scan).toHaveBeenCalledWith(expect.objectContaining({ silent: true, includeLocal }));
     expect(settings.mentions_initialized).toBe('1');
   });
 

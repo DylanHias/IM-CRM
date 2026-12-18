@@ -4,14 +4,14 @@ import type { MentionColleague } from '@/lib/mentions/mentionText';
 
 const getColleagues = vi.fn();
 const insert = vi.fn();
-const prune = vi.fn();
+const localTexts = vi.fn();
 const records = vi.fn();
 const notify = vi.fn();
 
 vi.mock('@/hooks/useColleagues', () => ({ getColleagues: () => getColleagues() }));
 vi.mock('@/lib/db/queries/notifications', () => ({
   insertNotificationIfAbsent: (n: AppNotification) => insert(n),
-  pruneNotifications: () => prune(),
+  queryLocalMentionTexts: () => localTexts(),
   queryRecordsByRemoteId: (type: string, ids: string[]) => records(type, ids),
 }));
 vi.mock('@/lib/notify', () => ({ notify: (...a: unknown[]) => notify(...a) }));
@@ -53,7 +53,7 @@ describe('findMentionNotifications', () => {
     expect(find([activity('<p>with @Dylan Hias</p>')])).toEqual([
       {
         entityType: 'activity', remoteId: 'r1', typeLabel: 'Meeting', snippet: 'with @Dylan Hias',
-        authorId: 'tom', authorName: 'Tom Stevens',
+        authorId: 'tom', authorName: 'Tom Stevens', own: false,
       },
     ]);
   });
@@ -67,8 +67,10 @@ describe('findMentionNotifications', () => {
   it.each([
     ['last edited by me', { modifiedById: 'me', modifiedByName: 'Dylan Hias' }],
     ['created by me, editor unknown', { modifiedById: null, modifiedByName: null, createdById: 'me' }],
-  ])('skips a record %s', (_n, over) => {
-    expect(find([activity('<p>@Dylan Hias</p>', over)])).toEqual([]);
+  ])('marks a record %s as own, without author', (_n, over) => {
+    expect(find([activity('<p>@Dylan Hias</p>', over)])).toEqual([
+      expect.objectContaining({ own: true, authorId: null, authorName: null }),
+    ]);
   });
 
   it('falls back to the formatted creator as author', () => {
@@ -81,12 +83,17 @@ describe('findMentionNotifications', () => {
     expect(find([activity('<p>@Dylan Hias</p>', over)])[0]).toMatchObject({ authorId: null, authorName: null });
   });
 
+  it("does not take the adapter's placeholder for a name", () => {
+    const over = { modifiedById: null, modifiedByName: null, createdById: 'x', createdByName: 'Unknown' };
+    expect(find([activity('@Dylan Hias', over)])[0]).toMatchObject({ authorId: 'x', authorName: null });
+  });
+
   it('recognises own edits by name when my id is unknown', () => {
     const me = { id: null, name: 'Dylan Hias' };
-    expect(find([activity('@Dylan Hias', { modifiedById: 'me', modifiedByName: 'Dylan Hias' })], me)).toEqual([]);
+    expect(find([activity('@Dylan Hias', { modifiedById: 'me', modifiedByName: 'Dylan Hias' })], me)[0].own).toBe(true);
     const created = { modifiedById: null, modifiedByName: null, createdById: 'me', createdByName: 'Hias, Dylan' };
-    expect(find([activity('@Dylan Hias', created)], me)).toEqual([]);
-    expect(find([activity('@Dylan Hias')], me)).toHaveLength(1);
+    expect(find([activity('@Dylan Hias', created)], me)[0].own).toBe(true);
+    expect(find([activity('@Dylan Hias')], me)[0].own).toBe(false);
   });
 
   it('ignores longer names, missing text and records without a remote id', () => {
@@ -173,15 +180,15 @@ describe('scanMentionsAfterPull', () => {
   const inserted = () => insert.mock.calls.map((c) => c[0] as AppNotification);
   const tagged = (n: number) =>
     Array.from({ length: n }, (_, i) => activity('<p>@Dylan Hias</p>', { remoteId: `r${i}` }));
-  const scan = (activities: Activity[], silent = false, opportunities: Opportunity[] = []) =>
-    scanMentionsAfterPull({ activities, opportunities, silent });
+  const scan = (activities: Activity[], silent = false, opportunities: Opportunity[] = [], includeLocal = false) =>
+    scanMentionsAfterPull({ activities, opportunities, silent, includeLocal });
   let error: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     error = vi.spyOn(console, 'error').mockImplementation(() => {});
     getColleagues.mockReset().mockResolvedValue(colleagues);
     insert.mockReset().mockResolvedValue(true);
-    prune.mockReset().mockResolvedValue(undefined);
+    localTexts.mockReset().mockResolvedValue([]);
     notify.mockReset();
     records.mockReset().mockImplementation(async (_type: string, ids: string[]) =>
       new Map(ids.map((id) => [id, { id: `local-${id}`, customerId: 'c1', customerName: 'Acme' }])),
@@ -201,7 +208,7 @@ describe('scanMentionsAfterPull', () => {
       },
     ]);
     expect(notify.mock.calls).toEqual([['Tom Stevens tagged you', { description: 'Meeting · Acme' }]]);
-    expect(prune).toHaveBeenCalledTimes(1);
+    expect(localTexts).not.toHaveBeenCalled();
   });
 
   it('looks up opportunities separately', async () => {
@@ -221,6 +228,19 @@ describe('scanMentionsAfterPull', () => {
     expect(await scan(tagged(2), true)).toBe(2);
     for (const n of inserted()) expect(n.readAt).toBe(n.createdAt);
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('stores a match on my own edit as read, without toast or author', async () => {
+    await scan([activity('@Dylan Hias', { modifiedById: 'me', modifiedByName: 'Dylan Hias' })]);
+    expect(inserted()).toEqual([expect.objectContaining({ authorId: null, authorName: null, readAt: expect.any(String) })]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a failed local scan reports failure but keeps the pulled matches', async () => {
+    localTexts.mockRejectedValue(new Error('db'));
+    expect(await scan(tagged(1), true, [], true)).toBeNull();
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('[mention]'), expect.any(Error));
   });
 
   it('collapses more than 3 toasts into one', async () => {
