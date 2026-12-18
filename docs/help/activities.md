@@ -66,6 +66,6 @@ Use the **date filter** (top right of the Activities section) to narrow down whi
 Activities sync to Dynamics 365 automatically. You'll see a small badge on activities that are:
 
 - **Pending sync** — Waiting to be sent to D365
-- **Sync error** — Failed to sync (will retry on next sync)
+- **Sync error** — Dynamics 365 didn't accept it. Open the activity and save it again to send it
 
 Check the **Sync** page for more details on sync status.
