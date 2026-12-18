@@ -105,6 +105,18 @@ describe('NotificationBell', () => {
     expect(row).toHaveTextContent(/^A colleague tagged you on Meeting · Acme/);
   });
 
+  // jsdom has no layout, so this only guards the classes that make it work
+  it('keeps long texts inside the menu and scrolls only the list', async () => {
+    seed([create({ snippet: 'x'.repeat(140) })]);
+    render(<NotificationBell />);
+    await open();
+    const list = screen.getByRole('menuitem', { name: /tagged you on/ }).parentElement;
+    expect(list).toHaveClass('grid-cols-[minmax(0,1fr)]', 'min-h-0', 'overflow-y-auto');
+    expect(screen.getByRole('menu')).toHaveClass('flex', 'flex-col', 'overflow-hidden');
+    expect(screen.getByRole('menu')).not.toHaveClass('overflow-y-auto');
+    expect(screen.getByText(/tagged you on/)).toHaveClass('break-words');
+  });
+
   it('shows an empty state', async () => {
     seed([]);
     render(<NotificationBell />);
@@ -152,7 +164,7 @@ describe('NotificationBell', () => {
     seed([create()]);
     render(<NotificationBell />);
     await clickRow();
-    await waitFor(() => expect(notify).toHaveBeenCalledWith('This item no longer exists'));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('This item no longer exists', { critical: true }));
     expect(markRead).toHaveBeenCalledWith('n1');
     expect(useRouter().push).not.toHaveBeenCalled();
   });

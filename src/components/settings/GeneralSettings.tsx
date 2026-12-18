@@ -131,12 +131,12 @@ export function GeneralSettings() {
       emitDataEvent('opportunity', 'updated');
       emitDataEvent('activity', 'updated');
       emitDataEvent('followup', 'updated');
-      void useNotificationStore.getState().load();
       toast.success('Local database cleared');
     } catch (error) {
       console.error('[db] Failed to clear local database:', error);
       toast.error('Failed to clear local database');
     } finally {
+      void useNotificationStore.getState().load(); // also after a failure: the tags may be gone already
       setClearing(false);
     }
   }, []);

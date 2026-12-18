@@ -49,8 +49,8 @@ function NotificationRows({ items, onOpen }: NotificationRowsProps) {
           </AvatarFallback>
         </Avatar>
       )}
-      <div className="grid min-w-0 flex-1 gap-0.5">
-        <p className="text-[13px] leading-snug">
+      <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-0.5">
+        <p className="break-words text-[13px] leading-snug">
           <strong className="font-semibold">{n.authorName ?? 'A colleague'}</strong> tagged you on {n.title}
         </p>
         {n.snippet && <p className="truncate text-xs text-muted-foreground">{n.snippet}</p>}
@@ -82,7 +82,7 @@ export function NotificationBell() {
     try {
       const record = await queryNotificationRecord(n.entityType, n.entityId);
       if (!record?.customerId) {
-        notify('This item no longer exists');
+        notify('This item no longer exists', { critical: true }); // answers a click, so never muted
         return;
       }
       // The record may have arrived with a sync after the target page loaded its data, so make it load again.
@@ -117,8 +117,8 @@ export function NotificationBell() {
         </button>
       </DropdownMenuTrigger>
       {/* the offset keeps the menu clear of the title bar, whose drag area would swallow clicks */}
-      <DropdownMenuContent align="end" sideOffset={8} className="w-[360px]">
-        <div className="flex items-center justify-between">
+      <DropdownMenuContent align="end" sideOffset={8} className="flex w-[360px] flex-col overflow-hidden">
+        <div className="flex shrink-0 items-center justify-between">
           <DropdownMenuLabel>Notifications</DropdownMenuLabel>
           <DropdownMenuItem
             disabled={unread === 0}
@@ -131,11 +131,11 @@ export function NotificationBell() {
             Mark all read
           </DropdownMenuItem>
         </div>
-        <DropdownMenuSeparator />
+        <DropdownMenuSeparator className="shrink-0" />
         {items.length === 0 ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">No mentions yet</p>
         ) : (
-          <div className="grid max-h-[400px] gap-0.5 overflow-y-auto">
+          <div className="grid max-h-[400px] min-h-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-y-auto">
             <NotificationRows items={items} onOpen={open} />
           </div>
         )}
