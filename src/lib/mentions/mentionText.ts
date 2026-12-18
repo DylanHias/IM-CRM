@@ -3,6 +3,7 @@ export interface MentionColleague {
   name: string
   email: string | null
   photo: string | null
+  jobTitle?: string | null
 }
 
 export type MentionSegment =
@@ -47,12 +48,21 @@ export function mentionsName(text: string, fullName: string): boolean {
   return buildMentionRegex([fullName]).test(text)
 }
 
+/** Case-insensitive prefix match on first, last or full name. */
+export function filterColleagues(colleagues: MentionColleague[], query: string): MentionColleague[] {
+  const q = query.toLowerCase()
+  return colleagues.filter(({ name }) => {
+    const full = name.toLowerCase()
+    return full.startsWith(q) || full.slice(full.indexOf(' ') + 1).startsWith(q)
+  })
+}
+
 const mentionSpanHtml = (c: MentionColleague) =>
   `<span data-type="mention" data-id="${escapeHtml(c.id)}" data-label="${escapeHtml(c.name)}"></span>`
 
 export function plainTextToEditorHtml(text: string, colleagues: MentionColleague[]): string {
   return text
-    .split('\n')
+    .split(/\r\n?|\n/)
     .map((line) => {
       const inner = splitMentions(line, colleagues)
         .map((s) => (s.kind === 'text' ? escapeHtml(s.text) : mentionSpanHtml(s.colleague)))
@@ -72,6 +82,8 @@ export function richHtmlToEditorHtml(html: string, colleagues: MentionColleague[
 
   let changed = false
   for (const node of textNodes) {
+    // the editor only allows text in code blocks
+    if (node.parentElement?.closest('pre')) continue
     const segments = splitMentions(node.data, colleagues)
     if (segments.length === 1 && segments[0].kind === 'text') continue
     changed = true

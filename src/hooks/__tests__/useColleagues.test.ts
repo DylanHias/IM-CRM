@@ -13,7 +13,7 @@ vi.mock('@/lib/db/queries/colleaguePhotos', () => ({
 
 import { useColleagues, invalidateColleagues } from '@/hooks/useColleagues';
 
-const user = (id: string, name: string) => ({ id, name, email: `${id}@x.com`, jobTitle: null });
+const user = (id: string, name: string) => ({ id, name, email: `${id}@x.com`, jobTitle: `${id} title` });
 
 describe('useColleagues', () => {
   beforeEach(() => {
@@ -29,8 +29,8 @@ describe('useColleagues', () => {
     const { result } = renderHook(() => useColleagues());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.colleagues).toEqual([
-      { id: 'u2', name: 'Anna Zed', email: 'u2@x.com', photo: null },
-      { id: 'u1', name: 'Dylan Hias', email: 'u1@x.com', photo: 'data:img' },
+      { id: 'u2', name: 'Anna Zed', email: 'u2@x.com', photo: null, jobTitle: 'u2 title' },
+      { id: 'u1', name: 'Dylan Hias', email: 'u1@x.com', photo: 'data:img', jobTitle: 'u1 title' },
     ]);
   });
 

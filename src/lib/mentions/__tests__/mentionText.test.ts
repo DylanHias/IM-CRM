@@ -5,6 +5,7 @@ import {
   plainTextToEditorHtml,
   richHtmlToEditorHtml,
   editorHtmlToRichHtml,
+  filterColleagues,
   type MentionColleague,
 } from '../mentionText'
 
@@ -54,7 +55,23 @@ describe('mentionsName', () => {
   })
 })
 
+describe('filterColleagues', () => {
+  const berg: MentionColleague = { id: 'b', name: 'Jan Van den Berg', email: null, photo: null }
+
+  it('matches the start of first, last or full name, ignoring case', () => {
+    expect(filterColleagues([tom, berg], 'TO')).toEqual([tom])
+    expect(filterColleagues([tom, berg], 'van d')).toEqual([berg])
+    expect(filterColleagues([tom, berg], 'tom st')).toEqual([tom])
+    expect(filterColleagues([tom, berg], 'om')).toEqual([])
+    expect(filterColleagues([tom, berg], '')).toEqual([tom, berg])
+  })
+})
+
 describe('plainTextToEditorHtml', () => {
+  it('treats windows line endings as one line break', () => {
+    expect(plainTextToEditorHtml('a\r\nb', [])).toBe('<p>a</p><p>b</p>')
+  })
+
   it('escapes, wraps lines and mentions', () => {
     expect(plainTextToEditorHtml('a <b>\n\n@Tom Stevens', [tom])).toBe(
       '<p>a &lt;b&gt;</p><p></p><p><span data-type="mention" data-id="t1" data-label="Tom Stevens"></span></p>',
@@ -70,6 +87,11 @@ describe('plainTextToEditorHtml', () => {
 })
 
 describe('rich html round trip', () => {
+  it('leaves names in preformatted blocks as text', () => {
+    const html = '<pre><code>@Tom Stevens</code></pre>'
+    expect(richHtmlToEditorHtml(html, [tom])).toBe(html)
+  })
+
   it('restores original html', () => {
     const html = '<p>with <b>@Tom Stevens</b></p>'
     const editor = richHtmlToEditorHtml(html, [tom])

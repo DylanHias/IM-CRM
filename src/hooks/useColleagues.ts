@@ -17,6 +17,7 @@ async function loadColleagues(): Promise<MentionColleague[]> {
       name: formatDisplayName(u.name),
       email: u.email,
       photo: photos.get(u.id)?.photo ?? null,
+      jobTitle: u.jobTitle,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
