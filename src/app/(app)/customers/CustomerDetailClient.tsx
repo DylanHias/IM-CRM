@@ -61,6 +61,12 @@ interface CustomerDetailProps {
 
 const validTabs: ProfileTab[] = ['overview', 'activities', 'contacts', 'followups', 'opportunities', 'revenue', 'details'];
 
+/** `occurredAt` as the edit form shows it, in local time: meetings and visits with the time, calls and notes the date only. */
+function occurredAtField(activity: Activity): string {
+  const local = isoToDatetimeLocal(activity.occurredAt);
+  return activity.type === 'meeting' || activity.type === 'visit' ? local : local.split('T')[0];
+}
+
 export default function CustomerDetailClient({ customerId, trackRecent = true }: CustomerDetailProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -203,9 +209,8 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
     const opened = descriptionForMode(activity.description ?? '', modeForType(activity.type));
     setEditDescription(opened);
     setEditOpenedDescription(opened);
-    const isAppt = activity.type === 'meeting' || activity.type === 'visit';
     setEditStartTime(activity.startTime ? isoToDatetimeLocal(activity.startTime) : nowDatetimeLocal());
-    setEditOccurredAt(isAppt ? isoToDatetimeLocal(activity.occurredAt) : activity.occurredAt.split('T')[0]);
+    setEditOccurredAt(occurredAtField(activity));
     setEditDirection(activity.direction ?? 'outgoing');
     setEditContactId(activity.contactId ?? 'none');
   };
@@ -221,7 +226,8 @@ export default function CustomerDetailClient({ customerId, trackRecent = true }:
         type: editType,
         subject: editSubject.trim(),
         description: descriptionToSave(editingActivity.description, editOpenedDescription, editDescription, modeForType(editType)),
-        occurredAt: new Date(editOccurredAt).toISOString(),
+        // The field shows less than what is stored, so an untouched one must not be read back.
+        occurredAt: editOccurredAt === occurredAtField(editingActivity) ? editingActivity.occurredAt : new Date(editOccurredAt).toISOString(),
         startTime: isAppt ? new Date(editStartTime).toISOString() : null,
         contactId: editContactId === 'none' ? null : editContactId,
         direction: editType === 'call' ? editDirection : null,
