@@ -899,14 +899,16 @@ class RealD365Adapter implements ID365Adapter {
 
   /**
    * D365 checks AppendTo rights on every lookup in a PATCH, even when its value is unchanged,
-   * so re-sending them blocks users who may edit the opportunity but not link e.g. its vendor.
+   * and server-side logic can run for any column present in the request. So updates send only real changes.
    */
-  private async dropUnchangedOpportunityLookups(
+  private async dropUnchangedOpportunityFields(
     token: string,
     opportunity: Opportunity,
     body: Record<string, unknown>,
   ): Promise<void> {
+    const columns = Object.keys(body).filter((key) => !key.endsWith('@odata.bind'));
     const select = [
+      ...columns,
       '_parentaccountid_value', '_parentcontactid_value',
       '_im360_primaryvendorid_value', '_im360_primaryvendor_value',
       '_im360_servicename1_value', '_im360_country_value', '_transactioncurrencyid_value',
@@ -926,6 +928,14 @@ class RealD365Adapter implements ID365Adapter {
     }
     const current = (await res.json()) as D365Opportunity;
 
+    const currentColumns = new Map<string, unknown>(Object.entries(current));
+    for (const column of columns) {
+      const next = body[column];
+      // An unset D365 boolean is shown as "no" in the app, so it is not a change.
+      const currentValue = currentColumns.get(column) ?? (next === false ? false : '');
+      if (String(currentValue).replace(/T00:00:00Z$/, '') === String(next)) delete body[column];
+    }
+
     const currentIds: Record<string, string | null | undefined> = {
       'parentaccountid@odata.bind': current._parentaccountid_value,
       'parentcontactid@odata.bind': current._parentcontactid_value,
@@ -941,12 +951,16 @@ class RealD365Adapter implements ID365Adapter {
       if ((nextId?.toLowerCase() ?? null) === (currentId?.toLowerCase() ?? null)) delete body[key];
     }
 
-    // Vendor ids are resolved by name, so a duplicate name can yield a different id for the same vendor.
+    // Ids are resolved by name, so a duplicate name can yield a different id for the same record.
     const currentVendor =
       current['_im360_primaryvendorid_value@OData.Community.Display.V1.FormattedValue']
       ?? current['_im360_primaryvendor_value@OData.Community.Display.V1.FormattedValue'];
     if (currentVendor && currentVendor.toLowerCase() === opportunity.primaryVendor?.toLowerCase()) {
       delete body['im360_primaryvendorid@odata.bind'];
+    }
+    const currentService = current['_im360_servicename1_value@OData.Community.Display.V1.FormattedValue'];
+    if (currentService && currentService.toLowerCase() === opportunity.serviceName?.toLowerCase()) {
+      delete body['im360_ServiceName1@odata.bind'];
     }
   }
 
@@ -1025,32 +1039,33 @@ class RealD365Adapter implements ID365Adapter {
       body['im360_SecondaryOwner@odata.bind'] = null;
     }
 
-    if (isUpdate) await this.dropUnchangedOpportunityLookups(token, opportunity, body);
+    if (isUpdate) await this.dropUnchangedOpportunityFields(token, opportunity, body);
+    const sentFields = Object.keys(body);
 
     const endpoint = isUpdate
       ? `${this.baseUrl}/api/data/v9.2/opportunities(${opportunity.remoteId})`
       : `${this.baseUrl}/api/data/v9.2/opportunities`;
 
-    const res = await fetch(endpoint, {
-      method: isUpdate ? 'PATCH' : 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'OData-MaxVersion': '4.0',
-        'OData-Version': '4.0',
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify(body),
-    });
+    let resolvedId = opportunity.remoteId ?? '';
+    if (sentFields.length > 0) {
+      const res = await fetch(endpoint, {
+        method: isUpdate ? 'PATCH' : 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'OData-MaxVersion': '4.0',
+          'OData-Version': '4.0',
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify(body),
+      });
 
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`D365 push opportunity failed ${res.status}: ${text}`);
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`D365 push opportunity failed ${res.status}: ${text} [sent: ${sentFields.join(', ')}]`);
+      }
+      if (!isUpdate) resolvedId = parseEntityIdHeader(res.headers.get('OData-EntityId'));
     }
-
-    const resolvedId = isUpdate
-      ? opportunity.remoteId!
-      : parseEntityIdHeader(res.headers.get('OData-EntityId'));
 
     // Close-as-won/lost flow: D365 rejects PATCH on statecode for opportunities — must use
     // the dedicated WinOpportunity/LoseOpportunity actions, which take the close activity inline

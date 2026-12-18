@@ -71,12 +71,12 @@ describe('d365Adapter', () => {
     };
 
     const push = async (
-      { remote = current, readStatus = 200, ...overrides }: Partial<Opportunity> & { remote?: object; readStatus?: number } = {},
+      { remote = current, readStatus = 200, writeStatus = 204, ...overrides }: Partial<Opportunity> & { remote?: object; readStatus?: number; writeStatus?: number } = {},
       lookupValues = lookups,
     ) => {
       process.env.NEXT_PUBLIC_D365_BASE_URL = 'https://d365.example.com';
       const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-        if (init?.method === 'PATCH') return new Response(null, { status: 204 });
+        if (init?.method === 'PATCH') return new Response(null, { status: writeStatus });
         if (init?.method === 'POST') {
           return new Response(null, { status: 204, headers: { 'OData-EntityId': 'https://d365.example.com/opportunities(11111111-1111-1111-1111-111111111111)' } });
         }
@@ -91,7 +91,7 @@ describe('d365Adapter', () => {
       });
       await getD365Adapter().pushOpportunity('token', opportunity, options, lookupValues, 'contact-1');
       const write = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH' || init?.method === 'POST');
-      const body = JSON.parse(String(write?.[1]?.body)) as Record<string, unknown>;
+      const body = JSON.parse(String(write?.[1]?.body ?? '{}')) as Record<string, unknown>;
       return { body, binds: Object.keys(body).filter((k) => k.endsWith('@odata.bind')), fetchMock };
     };
 
@@ -116,6 +116,14 @@ describe('d365Adapter', () => {
       expect(binds).toEqual([]);
     });
 
+    it('keeps the service when a same-named one resolves to another id', async () => {
+      const { binds } = await push({
+        remote: { ...current, '_im360_servicename1_value@OData.Community.Display.V1.FormattedValue': 'Cloud' },
+        serviceName: 'Cloud',
+      }, { ...lookups, serviceNameId: 'service-duplicate' });
+      expect(binds).toEqual([]);
+    });
+
     it('does not copy an unchanged legacy vendor into the new vendor field', async () => {
       const { binds } = await push({
         remote: { ...current, _im360_primaryvendorid_value: null, _im360_primaryvendor_value: 'vendor-1' },
@@ -131,6 +139,26 @@ describe('d365Adapter', () => {
 
     it('does not write when the current record cannot be read', async () => {
       await expect(push({ readStatus: 403 })).rejects.toThrow('D365 read opportunity failed 403');
+    });
+
+    it('sends only the expiry date when nothing else changed', async () => {
+      const first = await push({ estimatedRevenue: 100, bcn: '123', consolidationAcceptanceDate: '2026-01-01' });
+      const remote = {
+        ...current, ...first.body,
+        im360_consolidationacceptancedate: '2026-01-01T00:00:00Z', estimatedclosedate: '2026-12-31',
+      };
+      const { body } = await push({ remote, estimatedRevenue: 100, bcn: '123', consolidationAcceptanceDate: '2026-01-01' });
+      expect(body).toEqual({ estimatedclosedate: '2027-01-31' });
+    });
+
+    it('skips the write when nothing changed', async () => {
+      const first = await push();
+      const { fetchMock } = await push({ remote: { ...current, ...first.body } });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('names the sent fields when D365 rejects the update', async () => {
+      await expect(push({ writeStatus: 403 })).rejects.toThrow(/failed 403: .*\[sent: .*estimatedclosedate/);
     });
 
     it('sends every lookup on create without reading first', async () => {
