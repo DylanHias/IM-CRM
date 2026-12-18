@@ -35,7 +35,8 @@ const TAG_END = '(?![\\p{L}\\p{N}\\p{M}_-])'
 const buildMentionRegex = (names: string[]) =>
   new RegExp(`${TAG_START}@(${names.map(namePattern).join('|')})${TAG_END}`, 'gu')
 
-const startFits = new RegExp(`${TAG_START}$`, 'u')
+/** Whether a tag directly after this text would be found. */
+export const startFits = new RegExp(`${TAG_START}$`, 'u')
 const endFits = new RegExp(`^${TAG_END}`, 'u')
 
 /** A tag as it is saved: with a space where the text next to it would keep `splitMentions` from finding it again. */

@@ -1,4 +1,4 @@
-import { plainTextToEditorHtml } from '@/lib/mentions/mentionText';
+import { plainTextToEditorHtml, startFits } from '@/lib/mentions/mentionText';
 import { htmlIsEmpty } from '@/lib/utils/htmlUtils';
 
 export type DescriptionMode = 'plain' | 'rich';
@@ -23,6 +23,8 @@ function looksLikeHtml(text: string): boolean {
 
 const BLOCKS = new Set('p div li ul ol h1 h2 h3 h4 h5 h6 blockquote pre tr table thead tbody tfoot'.split(' '));
 const BLOCK_SELECTOR = Array.from(BLOCKS).join(',');
+// The capital keeps the address in "<b>tom</b>@x.be" whole.
+const TAG_LIKE = new RegExp('^@\\p{Lu}', 'u');
 const SKIP = new Set('style script template title'.split(' '));
 
 export const parseBody = (html: string): HTMLElement => new DOMParser().parseFromString(html, 'text/html').body;
@@ -43,7 +45,9 @@ export function bodyToPlain(body: HTMLElement): string {
         const text = (node.textContent ?? '').replace(/\u00a0/g, ' ');
         // formatting whitespace between blocks is not content
         if (cur === null && /^\s*$/.test(text) && /\n/.test(text)) return;
-        cur = (cur ?? '') + text;
+        // a tag next to formatted text loses its boundary here
+        const glued = TAG_LIKE.test(text) && !startFits.test(cur ?? '');
+        cur = (cur ?? '') + (glued ? ' ' : '') + text;
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return;

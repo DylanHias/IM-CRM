@@ -92,6 +92,16 @@ describe('convertDescription', () => {
 
 describe('richToPlain', () => {
   it.each([
+    ['<p><strong>Attendees:</strong>@Tom Stevens ok</p>', 'Attendees: @Tom Stevens ok'],
+    ['<p>x<strong>@Tom Stevens</strong></p>', 'x @Tom Stevens'],
+    ['<p><em>met </em>@Tom Stevens</p>', 'met @Tom Stevens'],
+    ['<p>(<em>@Tom Stevens</em>)</p>', '(@Tom Stevens)'],
+    ['<p>mail <b>tom</b>@x.be</p>', 'mail tom@x.be'],
+  ])('keeps a tag readable next to formatted text: %s', (html, text) => {
+    expect(richToPlain(html)).toBe(text);
+  });
+
+  it.each([
     ['list with paragraphs', '<p>intro</p><ul><li><p>one</p></li><li><p>two</p></li></ul><p>end</p>', 'intro\none\ntwo\nend'],
     ['nested list', '<ul><li><p>a</p><ul><li><p>b</p></li></ul></li></ul>', 'a\nb'],
     ['empty paragraph', '<p>a</p><p></p><p>b</p>', 'a\n\nb'],
