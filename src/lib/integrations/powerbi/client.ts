@@ -1,3 +1,5 @@
+import { useSettingsStore } from '@/store/settingsStore';
+
 const POWERBI_API_BASE = 'https://api.powerbi.com/v1.0/myorg';
 
 export class PowerBiAccessError extends Error {
@@ -26,6 +28,7 @@ export async function executeDaxQuery(
   datasetId: string,
   dax: string,
 ): Promise<DaxQueryResult> {
+  if (!useSettingsStore.getState().syncScopePowerBi) throw new Error('Power BI is turned off in Settings › Sync.');
   const url = workspaceId
     ? `${POWERBI_API_BASE}/groups/${workspaceId}/datasets/${datasetId}/executeQueries`
     : `${POWERBI_API_BASE}/datasets/${datasetId}/executeQueries`;

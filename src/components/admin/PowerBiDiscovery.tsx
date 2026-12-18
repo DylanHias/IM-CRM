@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { getAccessToken } from '@/lib/auth/authHelpers';
 import { powerBiRequest } from '@/lib/auth/msalConfig';
+import { useSettingsStore } from '@/store/settingsStore';
 import { Loader2, Copy, Check } from 'lucide-react';
 
 const DATASET_ID =
@@ -32,6 +33,7 @@ async function probe(token: string, path: string): Promise<ProbeResult> {
 }
 
 export function PowerBiDiscovery() {
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<ProbeResult[] | null>(null);
   const [copied, setCopied] = useState(false);
@@ -104,7 +106,7 @@ export function PowerBiDiscovery() {
       </div>
 
       <div className="flex gap-2">
-        <Button onClick={run} disabled={running}>
+        <Button onClick={run} disabled={running || !powerBiOn}>
           {running ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
           {running ? 'Probing…' : 'Run discovery'}
         </Button>

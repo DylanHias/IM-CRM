@@ -63,6 +63,7 @@ import { createCustomer } from '@/__tests__/mocks/factories';
 import { initDb } from '@/lib/db/client';
 import { updateCustomerCloudOwners, updateCustomerLastActivity, updateCustomerVendorIds } from '@/lib/db/queries/customers';
 import { runFullSync, syncPowerBiArr } from '@/lib/sync/syncService';
+import { useSettingsStore } from '@/store/settingsStore';
 
 const iso = (time: string) => `2026-12-18T${time}:00.000Z`;
 const clock = (time: string) => vi.setSystemTime(new Date(iso(time)));
@@ -161,4 +162,19 @@ it('repairs customers that the previous version gave a date of its own', async (
   expect(after[1].value).toBe('58');
   await initDb();
   expect(settings()).toEqual(after);
+});
+
+it('never touches Power BI while it is switched off, even when a sync asks for it', async () => {
+  onServer('Acme', '09:50');
+  await sync('10:02');
+  sqlite.exec(`UPDATE customers SET arr = 1; DELETE FROM sync_records`);
+  useSettingsStore.setState({ syncScopePowerBi: false });
+  try {
+    await sync('10:32', true);
+    await syncPowerBiArr();
+  } finally {
+    useSettingsStore.setState({ syncScopePowerBi: true });
+  }
+  expect(stored().arr).toBe(1);
+  expect(sqlite.prepare(`SELECT * FROM sync_records WHERE sync_type = 'powerbi_arr'`).all()).toEqual([]);
 });

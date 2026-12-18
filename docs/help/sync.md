@@ -27,7 +27,7 @@ By default, the app syncs automatically in the background at regular intervals. 
 You can choose which parts of a sync actually run. Toggle each in **Settings > Sync > Sync scope**:
 
 - **Customers & activities (Dynamics 365)** — Pull customers, contacts, activities, opportunities, and follow-ups
-- **Revenue & insights (Power BI)** — Pull ARR totals, insights, and ARR movement snapshots
+- **Power BI integration** — Use Power BI for ARR and revenue figures. Turn it off and the app never contacts Power BI, not even from the refresh buttons, and those figures show **Unavailable** instead. Your saved figures come back as soon as you turn it on again.
 - **Push pending changes** — Send your local edits back to Dynamics 365
 
 Turning a scope off skips that part of every automatic sync; manual buttons honour your choices too.

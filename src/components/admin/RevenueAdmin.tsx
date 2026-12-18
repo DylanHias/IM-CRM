@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw, Loader2, AlertCircle, Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useRevenueStore } from '@/store/revenueStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { getAccessToken } from '@/lib/auth/authHelpers';
 import { powerBiRequest } from '@/lib/auth/msalConfig';
 import { loadRevenueFromDb, refreshRevenue } from '@/lib/integrations/powerbi/revenueService';
@@ -20,6 +21,7 @@ export function RevenueAdmin() {
   const byBcn = useRevenueStore((s) => s.byBcn);
   const lastRefreshedAt = useRevenueStore((s) => s.lastRefreshedAt);
   const isRefreshing = useRevenueStore((s) => s.isRefreshing);
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
   const isHydrated = useRevenueStore((s) => s.isHydrated);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,7 +62,7 @@ export function RevenueAdmin() {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={handleRefresh} disabled={isRefreshing}>
+        <Button onClick={handleRefresh} disabled={isRefreshing || !powerBiOn}>
           {isRefreshing ? (
             <Loader2 className="h-4 w-4 mr-2 animate-spin" />
           ) : (

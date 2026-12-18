@@ -7,6 +7,7 @@ import { fetchArrByBcn } from '@/lib/integrations/powerbi/arrAdapter';
 import { PowerBiAccessError } from '@/lib/integrations/powerbi/client';
 import { getAccessToken } from '@/lib/auth/authHelpers';
 import { powerBiRequest } from '@/lib/auth/msalConfig';
+import { useSettingsStore } from '@/store/settingsStore';
 import { useAuthStore } from '@/store/authStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { bulkUpsertCustomers, bulkUpdateCustomerArrByBcn, clearStaleCustomerArr, recomputeLastActivityDates, recomputeCloudCustomerStatus, recomputeCustomerHealthScores, queryAllCustomerIds } from '@/lib/db/queries/customers';
@@ -375,6 +376,7 @@ async function syncD365(token: string): Promise<void> {
 }
 
 export async function syncPowerBiArr(): Promise<void> {
+  if (!useSettingsStore.getState().syncScopePowerBi) return;
   if (powerBiSyncInFlight) {
     console.warn('[sync] syncPowerBiArr skipped — another Power BI sync is already running');
     return;

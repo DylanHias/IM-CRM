@@ -15,6 +15,7 @@ import {
   type SchemaMeasure,
   type SchemaRelationship,
 } from '@/lib/integrations/powerbi/schemaScanner';
+import { useSettingsStore } from '@/store/settingsStore';
 import { cn } from '@/lib/utils';
 
 type SectionId = 'tables' | 'columns' | 'measures' | 'relationships';
@@ -27,6 +28,7 @@ const SECTIONS: { id: SectionId; label: string; icon: typeof Database }[] = [
 ];
 
 export function PowerBiSchemaViewer() {
+  const powerBiOn = useSettingsStore((s) => s.syncScopePowerBi);
   const [schema, setSchema] = useState<PowerBiSchema | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export function PowerBiSchemaViewer() {
               {copied ? 'Copied' : 'Copy JSON'}
             </Button>
           )}
-          <Button size="sm" onClick={runScan} disabled={loading}>
+          <Button size="sm" onClick={runScan} disabled={loading || !powerBiOn}>
             {loading ? (
               <Loader2 size={14} className="mr-1.5 animate-spin" />
             ) : (

@@ -116,7 +116,7 @@ export function SyncSettings() {
           max={POWERBI_MAX}
           presets={POWERBI_PRESETS}
           lastSyncAt={lastTimes.powerBi}
-          disabled={syncPaused}
+          disabled={syncPaused || !syncScopePowerBi}
         />
       </div>
 
@@ -131,7 +131,7 @@ export function SyncSettings() {
           />
         </SettingRow>
 
-        <SettingRow label="Revenue & insights (Power BI)" description="Pull ARR totals, insights, and ARR movement snapshots">
+        <SettingRow label="Power BI integration" description="Use Power BI for ARR and revenue figures. When off, the app never contacts Power BI and shows those figures as unavailable">
           <Switch
             checked={syncScopePowerBi}
             onCheckedChange={(v) => updateSetting('syncScopePowerBi', v)}

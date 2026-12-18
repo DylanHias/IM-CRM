@@ -149,6 +149,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           // Auth restored — kick off background revenue refresh if cache is stale.
           // Runs detached from the init flow so a slow/failing Power BI call never blocks the app shell.
           void (async () => {
+            if (!useSettingsStore.getState().syncScopePowerBi) return;
             try {
               const { getAccessToken } = await import('@/lib/auth/authHelpers');
               const { powerBiRequest } = await import('@/lib/auth/msalConfig');

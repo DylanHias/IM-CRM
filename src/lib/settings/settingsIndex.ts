@@ -55,7 +55,7 @@ export const SETTINGS_INDEX: { label: string; description: string; section: Sett
   { label: 'Auto-sync on launch', description: 'Automatically sync data when the app starts', section: 'sync' },
   { label: 'Sync on window focus', description: 'Run a sync when you return to the app (max once every 5 min)', section: 'sync' },
   { label: 'Customers & activities (Dynamics 365)', description: 'Pull customers, contacts, activities, opportunities, follow-ups', section: 'sync' },
-  { label: 'Revenue & insights (Power BI)', description: 'Pull ARR totals, insights, and ARR movement snapshots', section: 'sync' },
+  { label: 'Power BI integration', description: 'Use Power BI for ARR and revenue figures. When off, the app never contacts Power BI and shows those figures as unavailable', section: 'sync' },
   { label: 'Push pending changes', description: 'Send your local edits back to Dynamics 365', section: 'sync' },
   { label: 'Celebrate wins', description: 'Confetti on your first won opp of the day, fireworks for deals of €500k or more, and a birthday surprise.', section: 'appearance' },
   { label: 'Preview', description: 'See what each animation looks like', section: 'appearance' },
