@@ -35,6 +35,9 @@ import { v4 as uuidv4 } from 'uuid';
 import type { Activity, FollowUp, Opportunity } from '@/types/entities';
 import { resolveOpportunityOptionValues, resolveOpportunityLookupValues } from '@/lib/sync/directPushService';
 
+/** Each pull starts this long before the previous one began, for clock differences and changes that show up late. */
+const D365_SYNC_OVERLAP_MS = 5 * 60_000;
+
 let syncInFlight = false;
 let powerBiSyncInFlight = false;
 
@@ -336,12 +339,14 @@ async function syncD365(token: string): Promise<void> {
 
     await updateSyncRecord(recordId, errors > 0 ? 'partial' : 'success', pulled, 0, errors > 0 ? `${errors} errors` : null);
     const now = new Date().toISOString();
-    await setAppSetting('last_d365_sync', now);
+    const watermark = new Date(Date.parse(startedAt) - D365_SYNC_OVERLAP_MS).toISOString();
+    await setAppSetting('last_d365_sync', watermark);
+    await setAppSetting('last_d365_sync_finished', now);
     store.setLastD365Sync(now);
     if (errors > 0) {
       console.warn(`[sync] ${errors} errors — watermark advanced, failed records retry when modified in D365`);
     }
-    console.log(`[sync] D365 sync done — pulled ${pulled}, errors ${errors}, watermark set to ${now}`);
+    console.log(`[sync] D365 sync done — pulled ${pulled}, errors ${errors}, watermark set to ${watermark}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'D365 sync failed';
     console.error(`[sync] D365 sync error: ${message}`, err);

@@ -277,15 +277,15 @@ export async function upsertPulledFollowUp(followUp: FollowUp): Promise<boolean>
   return true;
 }
 
-/** Load remote_id → {localId, syncStatus} map for all D365-pulled follow-ups. One query replaces N per-record SELECTs. */
-export async function preloadFollowUpState(): Promise<Map<string, { localId: string; syncStatus: string }>> {
+/** Load remote_id → {localId, syncStatus, updatedAt} map for all D365-pulled follow-ups. One query replaces N per-record SELECTs. */
+export async function preloadFollowUpState(): Promise<Map<string, { localId: string; syncStatus: string; updatedAt: string }>> {
   const db = await getDb();
-  const rows = await db.select<{ id: string; remote_id: string; sync_status: string }[]>(
-    `SELECT id, remote_id, sync_status FROM follow_ups WHERE remote_id IS NOT NULL`,
+  const rows = await db.select<{ id: string; remote_id: string; sync_status: string; updated_at: string }[]>(
+    `SELECT id, remote_id, sync_status, updated_at FROM follow_ups WHERE remote_id IS NOT NULL`,
   );
-  const map = new Map<string, { localId: string; syncStatus: string }>();
+  const map = new Map<string, { localId: string; syncStatus: string; updatedAt: string }>();
   for (const row of rows) {
-    map.set(row.remote_id, { localId: row.id, syncStatus: row.sync_status });
+    map.set(row.remote_id, { localId: row.id, syncStatus: row.sync_status, updatedAt: row.updated_at });
   }
   return map;
 }
@@ -299,13 +299,13 @@ export async function preloadFollowUpState(): Promise<Map<string, { localId: str
 export async function bulkUpsertFollowUps(
   followUps: FollowUp[],
   customerIdSet: Set<string>,
-  existing: Map<string, { localId: string; syncStatus: string }>,
+  existing: Map<string, { localId: string; syncStatus: string; updatedAt: string }>,
 ): Promise<{ inserted: number; updated: number; skipped: number; errors: number }> {
   if (followUps.length === 0) return { inserted: 0, updated: 0, skipped: 0, errors: 0 };
   const db = await getDb();
 
   const toInsert: FollowUp[] = [];
-  const toUpdate: { followUp: FollowUp; localId: string }[] = [];
+  const toUpdate: { followUp: FollowUp; localId: string; changed: boolean }[] = [];
   let skipped = 0;
 
   for (const followUp of followUps) {
@@ -313,7 +313,7 @@ export async function bulkUpsertFollowUps(
     const prev = followUp.remoteId ? existing.get(followUp.remoteId) : undefined;
     if (prev) {
       if (prev.syncStatus !== 'synced') { skipped++; continue; }
-      toUpdate.push({ followUp, localId: prev.localId });
+      toUpdate.push({ followUp, localId: prev.localId, changed: prev.updatedAt !== followUp.updatedAt });
     } else {
       toInsert.push(followUp);
     }
@@ -363,7 +363,7 @@ export async function bulkUpsertFollowUps(
       'synced', f.remoteId, 'd365', f.createdAt, f.updatedAt,
     ]);
     try {
-      const result = await db.execute(
+      await db.execute(
         `INSERT INTO follow_ups (
           id, customer_id, activity_id, title, description, due_date, completed,
           completed_at, created_by_id, created_by_name, sync_status, remote_id, source, created_at, updated_at
@@ -375,7 +375,8 @@ export async function bulkUpsertFollowUps(
           sync_status='synced', source='d365', updated_at=excluded.updated_at`,
         values,
       );
-      updated += result.rowsAffected;
+      // unchanged rows are still written (a reset watermark backfills new columns) but not counted
+      updated += chunk.filter((r) => r.changed).length;
     } catch (err) {
       console.error('[followup] Bulk update chunk failed:', err instanceof Error ? err.message : err);
       errors++;

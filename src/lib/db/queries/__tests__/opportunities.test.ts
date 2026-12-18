@@ -99,7 +99,7 @@ describe('opportunity writes keep params aligned with columns', () => {
       [opp],
       new Set([opp.customerId]),
       new Set(),
-      new Map([[opp.remoteId!, { localId: opp.id, syncStatus: 'synced' }]]),
+      new Map([[opp.remoteId!, { localId: opp.id, syncStatus: 'synced', updatedAt: opp.updatedAt }]]),
     );
     const [sql, params] = execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('ON CONFLICT');

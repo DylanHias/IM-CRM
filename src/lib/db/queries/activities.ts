@@ -186,15 +186,15 @@ export async function upsertPulledActivity(activity: Activity): Promise<boolean>
   return true;
 }
 
-/** Load remote_id → {localId, syncStatus} map for all D365-pulled activities. One query replaces N per-record SELECTs. */
-export async function preloadActivityState(): Promise<Map<string, { localId: string; syncStatus: string }>> {
+/** Load remote_id → {localId, syncStatus, updatedAt} map for all D365-pulled activities. One query replaces N per-record SELECTs. */
+export async function preloadActivityState(): Promise<Map<string, { localId: string; syncStatus: string; updatedAt: string }>> {
   const db = await getDb();
-  const rows = await db.select<{ id: string; remote_id: string; sync_status: string }[]>(
-    `SELECT id, remote_id, sync_status FROM activities WHERE remote_id IS NOT NULL`,
+  const rows = await db.select<{ id: string; remote_id: string; sync_status: string; updated_at: string }[]>(
+    `SELECT id, remote_id, sync_status, updated_at FROM activities WHERE remote_id IS NOT NULL`,
   );
-  const map = new Map<string, { localId: string; syncStatus: string }>();
+  const map = new Map<string, { localId: string; syncStatus: string; updatedAt: string }>();
   for (const row of rows) {
-    map.set(row.remote_id, { localId: row.id, syncStatus: row.sync_status });
+    map.set(row.remote_id, { localId: row.id, syncStatus: row.sync_status, updatedAt: row.updated_at });
   }
   return map;
 }
@@ -216,13 +216,13 @@ export async function bulkUpsertActivities(
   activities: Activity[],
   customerIdSet: Set<string>,
   contactIdSet: Set<string>,
-  existing: Map<string, { localId: string; syncStatus: string }>,
+  existing: Map<string, { localId: string; syncStatus: string; updatedAt: string }>,
 ): Promise<BulkUpsertResult> {
   if (activities.length === 0) return { inserted: 0, updated: 0, skipped: 0, errors: 0 };
   const db = await getDb();
 
   const toInsert: Activity[] = [];
-  const toUpdate: { activity: Activity; localId: string }[] = [];
+  const toUpdate: { activity: Activity; localId: string; changed: boolean }[] = [];
   let skipped = 0;
 
   for (const activity of activities) {
@@ -232,7 +232,7 @@ export async function bulkUpsertActivities(
     const prev = activity.remoteId ? existing.get(activity.remoteId) : undefined;
     if (prev) {
       if (prev.syncStatus !== 'synced') { skipped++; continue; }
-      toUpdate.push({ activity: mapped, localId: prev.localId });
+      toUpdate.push({ activity: mapped, localId: prev.localId, changed: prev.updatedAt !== activity.updatedAt });
     } else {
       toInsert.push(mapped);
     }
@@ -284,7 +284,7 @@ export async function bulkUpsertActivities(
       a.createdAt, a.updatedAt,
     ]);
     try {
-      const result = await db.execute(
+      await db.execute(
         `INSERT INTO activities (
           id, customer_id, contact_id, type, subject, description, occurred_at, start_time,
           activity_status, direction, created_by_id, created_by_name, sync_status, remote_id, source, created_at, updated_at
@@ -298,7 +298,8 @@ export async function bulkUpsertActivities(
           sync_status='synced', source='d365', updated_at=excluded.updated_at`,
         values,
       );
-      updated += result.rowsAffected;
+      // unchanged rows are still written (a reset watermark backfills new columns) but not counted
+      updated += chunk.filter((r) => r.changed).length;
     } catch (err) {
       console.error('[activity] Bulk update chunk failed:', err instanceof Error ? err.message : err);
       errors++;

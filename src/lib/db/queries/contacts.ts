@@ -150,15 +150,15 @@ export async function upsertContactBulk(contact: Contact): Promise<boolean> {
   return result.rowsAffected > 0;
 }
 
-/** Load remote_id → {localId, syncStatus} map for all D365-synced contacts. One query replaces N per-record SELECTs. */
-export async function preloadContactState(): Promise<Map<string, { localId: string; syncStatus: string }>> {
+/** Load remote_id → {localId, syncStatus, updatedAt} map for all D365-synced contacts. One query replaces N per-record SELECTs. */
+export async function preloadContactState(): Promise<Map<string, { localId: string; syncStatus: string; updatedAt: string }>> {
   const db = await getDb();
-  const rows = await db.select<{ id: string; remote_id: string; sync_status: string }[]>(
-    `SELECT id, remote_id, sync_status FROM contacts WHERE remote_id IS NOT NULL`,
+  const rows = await db.select<{ id: string; remote_id: string; sync_status: string; updated_at: string }[]>(
+    `SELECT id, remote_id, sync_status, updated_at FROM contacts WHERE remote_id IS NOT NULL`,
   );
-  const map = new Map<string, { localId: string; syncStatus: string }>();
+  const map = new Map<string, { localId: string; syncStatus: string; updatedAt: string }>();
   for (const row of rows) {
-    map.set(row.remote_id, { localId: row.id, syncStatus: row.sync_status });
+    map.set(row.remote_id, { localId: row.id, syncStatus: row.sync_status, updatedAt: row.updated_at });
   }
   return map;
 }
@@ -168,19 +168,19 @@ export async function preloadContactState(): Promise<Map<string, { localId: stri
 export async function bulkUpsertContacts(
   contacts: Contact[],
   customerIdSet: Set<string>,
-  existing: Map<string, { localId: string; syncStatus: string }>,
+  existing: Map<string, { localId: string; syncStatus: string; updatedAt: string }>,
 ): Promise<number> {
   const filtered = contacts.filter((c) => customerIdSet.has(c.customerId));
   if (filtered.length === 0) return 0;
   const db = await getDb();
 
   const toInsert: Contact[] = [];
-  const toUpdate: { contact: Contact; localId: string }[] = [];
+  const toUpdate: { contact: Contact; localId: string; changed: boolean }[] = [];
   for (const contact of filtered) {
     const prev = contact.remoteId ? existing.get(contact.remoteId) : undefined;
     if (prev) {
       if (prev.syncStatus !== 'synced') continue;
-      toUpdate.push({ contact, localId: prev.localId });
+      toUpdate.push({ contact, localId: prev.localId, changed: prev.updatedAt !== contact.updatedAt });
     } else {
       toInsert.push(contact);
     }
@@ -239,7 +239,7 @@ export async function bulkUpsertContacts(
       c.syncedAt, c.createdAt, c.updatedAt,
     ]);
     try {
-      const result = await db.execute(
+      await db.execute(
         `INSERT INTO contacts (
           id, customer_id, first_name, last_name, job_title, email, phone, mobile,
           notes, contact_type, contact_type_id, country_id, country_name,
@@ -256,7 +256,8 @@ export async function bulkUpsertContacts(
           synced_at=excluded.synced_at, updated_at=excluded.updated_at`,
         values,
       );
-      changed += result.rowsAffected;
+      // unchanged rows are still written (a reset watermark backfills new columns) but not counted
+      changed += chunk.filter((r) => r.changed).length;
     } catch (err) {
       console.error('[contact] Bulk update chunk failed:', err instanceof Error ? err.message : err);
     }

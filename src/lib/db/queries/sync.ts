@@ -88,13 +88,15 @@ export interface LastSyncTimes {
 }
 
 export async function getLastSyncTimes(): Promise<LastSyncTimes> {
-  const [d365, powerBi, pendingPush] = await Promise.all([
+  // last_d365_sync is where the next pull starts; installs from before the split only have that one.
+  const [watermark, finished, powerBi, pendingPush] = await Promise.all([
     getAppSetting('last_d365_sync'),
+    getAppSetting('last_d365_sync_finished'),
     getAppSetting('last_powerbi_arr_sync'),
     getAppSetting('last_pending_push'),
   ]);
   return {
-    d365: d365 && d365.length > 0 ? d365 : null,
+    d365: watermark ? finished || watermark : null,
     powerBi: powerBi && powerBi.length > 0 ? powerBi : null,
     pendingPush: pendingPush && pendingPush.length > 0 ? pendingPush : null,
   };

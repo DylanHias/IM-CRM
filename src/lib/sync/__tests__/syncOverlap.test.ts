@@ -22,8 +22,15 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite' as 'node:fs') as
 const sqlite = new DatabaseSync(':memory:');
 const numbered = (sql: string) => sql.replace(/\$(\d+)/g, '?$1');
 
-/** Dynamics: what it holds, and whether it accepts pushes. */
-const dynamics = { records: [] as ServerRecord[], rejectsPush: false };
+interface FakeDynamics {
+  records: ServerRecord[];
+  rejectsPush: boolean;
+  failsFetch: boolean;
+  /** Runs once the records of `kind` are read but not yet delivered, as in a slow fetch. */
+  duringFetch: { kind: Kind; run: () => void } | null;
+}
+const healthy: FakeDynamics = { records: [], rejectsPush: false, failsFetch: false, duringFetch: null };
+const dynamics: FakeDynamics = { ...healthy };
 const notify = vi.fn();
 
 vi.mock('@tauri-apps/plugin-sql', () => ({
@@ -51,10 +58,15 @@ vi.mock('@/lib/sync/d365UserAdapter', () => ({
   fetchBelgiumTeamUsers: async () => [],
 }));
 vi.mock('@/lib/sync/d365Adapter', () => {
-  const pull = async (kind: Kind, since?: string) =>
-    dynamics.records
+  const pull = async (kind: Kind, since?: string) => {
+    if (dynamics.failsFetch) throw new Error('503');
+    const found = dynamics.records
       .filter((r) => r.kind === kind && (!since || r.record.updatedAt > since))
       .map(({ record }) => ({ ...record, id: kind === 'contact' ? record.remoteId : crypto.randomUUID() }));
+    await Promise.resolve(); // the parallel fetches of one kind have all read by now
+    if (dynamics.duringFetch?.kind === kind) dynamics.duringFetch.run();
+    return found;
+  };
   const pullActivities = async (types: ActivityType[], since?: string) =>
     (await pull('activity', since)).filter((r) => 'type' in r && types.includes(r.type));
   const remove = async (_token: string, remoteId: string) => {
@@ -95,11 +107,12 @@ import { initDb } from '@/lib/db/client';
 import { updateActivity, upsertPulledActivity } from '@/lib/db/queries/activities';
 import { upsertContact, upsertContactBulk } from '@/lib/db/queries/contacts';
 import { insertPendingDelete } from '@/lib/db/queries/pendingDeletes';
-import { getAppSetting } from '@/lib/db/queries/sync';
+import { getAppSetting, getLastSyncTimes, setAppSetting } from '@/lib/db/queries/sync';
 import { updateFollowUp, upsertPulledFollowUp } from '@/lib/db/queries/followups';
 import { updateOpportunity, upsertPulledOpportunity } from '@/lib/db/queries/opportunities';
 import { directPushActivity, directPushContact, directPushFollowUp, directPushOpportunity } from '@/lib/sync/directPushService';
-import { runFullSync } from '@/lib/sync/syncService';
+import { resetSyncWatermark, runFullSync } from '@/lib/sync/syncService';
+import { useSyncStore } from '@/store/syncStore';
 
 const iso = (time: string) => `2026-12-18T${time}:00.000Z`;
 const clock = (time: string) => vi.setSystemTime(new Date(iso(time)));
@@ -153,6 +166,10 @@ const scenarios: Scenario[] = [
   },
 ];
 
+/** Pulled counts in the sync history, oldest first. */
+const pulledCounts = () =>
+  sqlite.prepare(`SELECT records_pulled AS n FROM sync_records WHERE sync_type = 'd365' ORDER BY id`).all().map((r) => r.n);
+
 const sync = async (time: string, pushPending = true) => {
   clock(time);
   await runFullSync('tok', { d365: true, powerBi: false, pushPending });
@@ -168,9 +185,10 @@ beforeEach(async () => {
   sqlite.exec(`DELETE FROM notifications; DELETE FROM pending_deletes; DELETE FROM sync_records;
     DELETE FROM activities; DELETE FROM follow_ups; DELETE FROM contacts; DELETE FROM opportunities; DELETE FROM customers;
     INSERT INTO customers (id, name, synced_at) VALUES ('c1', 'Acme', '2026-01-01');
+    DELETE FROM app_settings WHERE key = 'last_d365_sync_finished';
     INSERT OR REPLACE INTO app_settings (key, value) VALUES ('mentions_initialized', '1');
     UPDATE app_settings SET value = '${iso('09:30')}' WHERE key = 'last_d365_sync'`);
-  Object.assign(dynamics, { records: [], rejectsPush: false });
+  Object.assign(dynamics, healthy);
   notify.mockReset();
 });
 afterEach(() => {
@@ -273,6 +291,121 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, 
     await sync('11:02', false);
     expect(rows()).toEqual([{ value: 'server', status: 'synced' }]);
   });
+
+  it.each([
+    ['made while the sync was fetching', '10:03'],
+    ['stamped just before the sync but visible only after the fetch', '10:00'],
+  ])('picks up a change %s in the next sync', async (_name, changedAt) => {
+    onServer('server', '09:50');
+    dynamics.duringFetch = {
+      kind,
+      run: () => {
+        clock('10:04');
+        onServer('colleague', changedAt);
+      },
+    };
+    await sync('10:02');
+    expect(rows()).toEqual([{ value: 'server', status: 'synced' }]);
+
+    dynamics.duringFetch = null;
+    await sync('10:32');
+    expect(rows()).toEqual([{ value: 'colleague', status: 'synced' }]);
+  });
+
+  it('keeps an edit Dynamics rejected when the unchanged record is fetched again', async () => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    clock('10:03');
+    await save(localId(), 'my edit');
+    dynamics.rejectsPush = true;
+    await sync('10:04');
+    await sync('10:32');
+    expect(rows()).toEqual([{ value: 'my edit', status: 'error' }]);
+  });
+
+  it('keeps a record deleted here away when it is fetched again', async () => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    sqlite.exec(`DELETE FROM ${table}`);
+    await insertPendingDelete(deleteType, 'r1');
+    await sync('10:04');
+    expect(rows()).toEqual([]);
+    expect(dynamics.records).toEqual([]);
+    await sync('10:05');
+    expect(rows()).toEqual([]);
+  });
+
+  it('counts a record once per change, however often it is fetched', async () => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    await sync('10:03');
+    expect(rows()).toHaveLength(1);
+    onServer('colleague', '10:04');
+    await sync('10:05');
+    await sync('10:06');
+    expect(rows()).toEqual([{ value: 'colleague', status: 'synced' }]);
+    expect(pulledCounts()).toEqual([1, 0, 1, 0]);
+  });
+
+  it('settles a record that was just sent from here after one pull', async () => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    clock('10:10');
+    await save(localId(), 'my edit');
+    await push(localId(), 'my edit');
+    onServer('my edit', '10:11'); // the clock of Dynamics runs a little ahead
+    await sync('10:12');
+    await sync('10:13');
+    expect(rows()).toEqual([{ value: 'my edit', status: 'synced' }]);
+    expect(pulledCounts()).toEqual([1, 1, 0]);
+  });
+
+  it('still fills in unchanged records after the watermark is reset', async () => {
+    onServer('server', '10:00');
+    await sync('10:02');
+    sqlite.exec(`UPDATE ${table} SET ${column} = ''`);
+    await resetSyncWatermark();
+    await sync('12:00');
+    expect(rows()).toEqual([{ value: 'server', status: 'synced' }]);
+  });
+});
+
+describe('the last-sync times', () => {
+  it('shows when the sync finished, while the next one fetches from 5 minutes before its start', async () => {
+    dynamics.duringFetch = { kind: 'contact', run: () => clock('10:04') };
+    await sync('10:02');
+    expect(await getAppSetting('last_d365_sync')).toBe(iso('09:57'));
+    expect((await getLastSyncTimes()).d365).toBe(iso('10:04'));
+    expect(useSyncStore.getState().lastD365SyncAt).toBe(iso('10:04'));
+  });
+
+  it('shows the stored time on an install that has not synced since the update', async () => {
+    expect((await getLastSyncTimes()).d365).toBe(iso('09:30'));
+  });
+
+  it('shows no time once the watermark is reset', async () => {
+    await sync('10:02');
+    await setAppSetting('last_d365_sync', '');
+    expect((await getLastSyncTimes()).d365).toBeNull();
+  });
+
+  it('stay the same when a sync fails', async () => {
+    await sync('10:02');
+    dynamics.failsFetch = true;
+    await sync('10:32');
+    expect(await getAppSetting('last_d365_sync')).toBe(iso('09:57'));
+    expect((await getLastSyncTimes()).d365).toBe(iso('10:02'));
+  });
+});
+
+it('notifies once about a tag, also when the activity is fetched again', async () => {
+  dynamics.records = [
+    { kind: 'activity', record: activity('tagged', { description: '<p>@Dylan Hias</p>', updatedAt: iso('10:00') }) },
+  ];
+  await sync('10:02');
+  await sync('10:03');
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(sqlite.prepare('SELECT id FROM notifications').all()).toHaveLength(1);
 });
 
 describe('sync of an activity that was deleted here', () => {

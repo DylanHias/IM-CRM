@@ -96,7 +96,7 @@ describe('mention scan during a Dynamics pull', () => {
   it('scans the pulled records after they are written and before the watermark moves', async () => {
     await sync();
     expect(scan.mock.calls).toEqual([[{ activities: [call, meeting, note], opportunities: [opp], silent: false, includeLocal: false }]]);
-    expect(order).toEqual(['activities', 'opportunities', 'scan', 'mentions_initialized', 'last_d365_sync']);
+    expect(order).toEqual(['activities', 'opportunities', 'scan', 'mentions_initialized', 'last_d365_sync', 'last_d365_sync_finished']);
   });
 
   it.each([
