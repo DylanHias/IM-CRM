@@ -116,6 +116,8 @@ export function GeneralSettings() {
     try {
       const { getDb } = await import('@/lib/db/client');
       const db = await getDb();
+      // first, so that it also counts when a delete below fails: the next scan must not report old tags as new
+      await db.execute(`DELETE FROM app_settings WHERE key = 'mentions_initialized'`);
       const tables = [
         'notifications', 'activities', 'follow_ups',
         'contacts', 'opportunities', 'option_sets', 'sync_records',

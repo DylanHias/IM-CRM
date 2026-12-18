@@ -50,6 +50,12 @@ export function FollowUpPreviewDialog({ followUp, onClose, onEdit, onDelete }: F
             {followUp.syncStatus === 'pending' && (
               <Badge variant="warning" className="text-xs">Pending sync</Badge>
             )}
+            {followUp.syncStatus === 'error' && (
+              <Badge variant="destructive" className="text-xs gap-1">
+                <AlertCircle size={10} />
+                Sync error
+              </Badge>
+            )}
           </div>
 
           {followUp.description && !htmlIsEmpty(followUp.description) && (

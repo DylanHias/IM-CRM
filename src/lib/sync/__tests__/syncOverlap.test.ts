@@ -314,6 +314,21 @@ describe.each(scenarios)('sync of a changed $kind', ({ kind, table, deleteType, 
     expect(rows()).toEqual(pulledAgain);
   });
 
+  it('reports a delete that keeps failing, and nothing once it succeeds', async () => {
+    await insertPendingDelete(deleteType, 'r1');
+    dynamics.deleteStatus = 500;
+    await sync('10:04');
+    expect(useSyncStore.getState().syncErrors.map((e) => e.message)).toEqual([expect.stringContaining('delete')]);
+    dynamics.deleteStatus = 204;
+    await sync('10:05');
+    expect(useSyncStore.getState().syncErrors).toEqual([]);
+  });
+
+  it('reports an edit Dynamics rejected', async () => {
+    await failedEdit();
+    expect(useSyncStore.getState().syncErrors.map((e) => e.message)).toEqual([expect.stringContaining('Failed to push')]);
+  });
+
   it('clears a refused delete left in the queue by an older version; the record returns when it changes', async () => {
     onServer('server', '08:00');
     await insertPendingDelete(deleteType, 'r1');

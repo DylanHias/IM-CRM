@@ -37,6 +37,8 @@ import { resolveOpportunityOptionValues, resolveOpportunityLookupValues } from '
 
 /** Each pull starts this long before the previous one began, for clock differences and changes that show up late. */
 const D365_SYNC_OVERLAP_MS = 5 * 60_000;
+/** After a failed mention scan the same changes are fetched again, but a lasting fault must not make every pull larger. */
+const MAX_HOLD_FOR_MENTIONS_MS = 14 * 24 * 60 * 60_000;
 
 let syncInFlight = false;
 let powerBiSyncInFlight = false;
@@ -319,14 +321,17 @@ async function syncD365(token: string): Promise<void> {
     console.log(`[sync] Opportunities: ${opportunities.length} fetched, ${opportunityResult.inserted} inserted, ${opportunityResult.updated} updated, ${opportunityResult.skipped} skipped, ${opportunityResult.errors} errors`);
 
     // --- Mentions of the signed-in user ---
+    let scanFailed = false;
     try {
       // Nothing to compare with yet: store what is found as read instead of flooding the user.
       const includeLocal = (await getAppSetting('mentions_initialized')) !== '1';
       const silent = !lastSyncTs || includeLocal;
       const found = await scanMentionsAfterPull({ activities: allActivities, opportunities, silent, includeLocal });
-      if (found !== null) await setAppSetting('mentions_initialized', '1');
+      if (typeof found === 'number') await setAppSetting('mentions_initialized', '1');
+      scanFailed = found === null;
     } catch (err) {
       console.error('[mention] Scan after sync failed:', err);
+      scanFailed = true;
     }
     // Not awaited: the bell must not hold up the sync (never rejects).
     void useNotificationStore.getState().load();
@@ -339,7 +344,16 @@ async function syncD365(token: string): Promise<void> {
 
     await updateSyncRecord(recordId, errors > 0 ? 'partial' : 'success', pulled, 0, errors > 0 ? `${errors} errors` : null);
     const now = new Date().toISOString();
-    const watermark = new Date(Date.parse(startedAt) - D365_SYNC_OVERLAP_MS).toISOString();
+    let watermark = new Date(Date.parse(startedAt) - D365_SYNC_OVERLAP_MS).toISOString();
+    // Without a watermark there is nothing to hold, and leaving it empty would bring the setup back at every launch.
+    if (scanFailed && lastSyncTs) {
+      if (Date.parse(startedAt) - Date.parse(lastSyncTs) <= MAX_HOLD_FOR_MENTIONS_MS) {
+        watermark = lastSyncTs;
+        console.error(`[mention] Scan failed — the next sync fetches everything since ${lastSyncTs} again`);
+      } else {
+        console.error(`[mention] Scan failed and the last watermark (${lastSyncTs}) is too old to keep — tags in this pull may be missed`);
+      }
+    }
     await setAppSetting('last_d365_sync', watermark);
     await setAppSetting('last_d365_sync_finished', now);
     store.setLastD365Sync(now);
@@ -442,6 +456,7 @@ export async function syncPowerBiArr(): Promise<void> {
 }
 
 async function pushPendingContacts(token: string): Promise<void> {
+  const store = useSyncStore.getState();
   const pending = await queryPendingContacts();
   if (pending.length === 0) return;
 
@@ -457,6 +472,12 @@ async function pushPendingContacts(token: string): Promise<void> {
     } catch (err) {
       console.error(`[sync] Failed to push contact "${contact.firstName} ${contact.lastName}" (${contact.id}):`, err instanceof Error ? err.message : err);
       await markContactSyncError(contact.id);
+      store.addSyncError({
+        id: uuidv4(),
+        syncType: 'd365',
+        message: `Failed to push contact: ${contact.firstName} ${contact.lastName}`,
+        occurredAt: new Date().toISOString(),
+      });
     }
   }
 
@@ -581,6 +602,7 @@ async function pushPendingOpportunities(token: string): Promise<void> {
 }
 
 async function pushPendingDeletes(token: string): Promise<void> {
+  const store = useSyncStore.getState();
   const pending = await queryPendingDeletes();
   if (pending.length === 0) return;
 
@@ -604,6 +626,12 @@ async function pushPendingDeletes(token: string): Promise<void> {
       deleted++;
     } catch (err) {
       console.error(`[sync] Failed to delete ${item.entityType} ${item.remoteId} from D365:`, err instanceof Error ? err.message : err);
+      store.addSyncError({
+        id: uuidv4(),
+        syncType: 'd365',
+        message: `Failed to delete ${item.entityType} ${item.remoteId}`,
+        occurredAt: new Date().toISOString(),
+      });
     }
   }
 
@@ -643,12 +671,11 @@ async function syncCloudBeluxUsers(token: string): Promise<void> {
 }
 
 const COLLEAGUE_PHOTO_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const COLLEAGUE_PHOTO_MAX_CONSECUTIVE_ERRORS = 3;
 let colleaguePhotosInFlight = false;
 
 /**
  * Sequential on purpose (Graph throttling); never throws, a failed fetch is retried next sync.
- * Stops after consecutive errors (e.g. token denied for everyone). Single-row upserts on the shared
+ * Stops when no photo can be fetched at all (no token, throttled). Single-row upserts on the shared
  * connection are safe alongside the rest of sync (no transactions are used anywhere).
  */
 export async function syncColleaguePhotos(): Promise<void> {
@@ -658,20 +685,19 @@ export async function syncColleaguePhotos(): Promise<void> {
   try {
     const [users, photos] = await Promise.all([queryAllCloudBeluxUsers(), queryColleaguePhotos()]);
     const cutoff = Date.now() - COLLEAGUE_PHOTO_MAX_AGE_MS;
-    let consecutiveErrors = 0;
     for (const user of users) {
       if (!user.email) continue;
       const existing = photos.get(user.id);
       if (existing && new Date(existing.fetchedAt).getTime() > cutoff) continue;
       const photo = await fetchUserPhoto(user.email);
+      if (photo === 'blocked') {
+        console.error(`[sync] Colleague photo sync stopped early at ${user.id}`);
+        break;
+      }
       if (photo === 'error') {
-        if (++consecutiveErrors >= COLLEAGUE_PHOTO_MAX_CONSECUTIVE_ERRORS) {
-          console.error(`[sync] Colleague photo sync stopped early after ${consecutiveErrors} consecutive errors`);
-          break;
-        }
+        console.error(`[sync] No photo fetched for colleague ${user.id}`);
         continue;
       }
-      consecutiveErrors = 0;
       try {
         await upsertColleaguePhoto(user.id, photo, new Date().toISOString());
         stored++;

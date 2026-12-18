@@ -261,6 +261,7 @@ describe('scanMentionsAfterPull', () => {
     records.mockResolvedValue(new Map());
     expect(await scan(tagged(1))).toBe(0);
     expect(insert).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/^\[mention\].*activity r0/));
   });
 
   it('uses the signed-in account name when I am not in the list', async () => {
@@ -271,9 +272,9 @@ describe('scanMentionsAfterPull', () => {
     expect(await scan(tagged(1))).toBe(1);
   });
 
-  it('reports failure when nobody is signed in', async () => {
+  it('reports that it cannot run when nobody is signed in', async () => {
     useSyncStore.setState({ callerD365UserId: null });
-    expect(await scan(tagged(1))).toBeNull();
+    expect(await scan(tagged(1))).toBe('cannot-run');
     expect(error).toHaveBeenCalledWith(expect.stringContaining('[mention]'));
   });
 

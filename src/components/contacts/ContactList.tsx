@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { Mail, Phone, Smartphone, Plus, Pencil, Trash2, Search, Star, Users } from 'lucide-react';
+import { AlertCircle, Mail, Phone, Smartphone, Plus, Pencil, Trash2, Search, Star, Users } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -151,6 +152,12 @@ export function ContactList({ contacts, customerId, triggerAdd, onContactAdded, 
                     </div>
                     {contact.jobTitle && (
                       <div className="truncate text-[11.5px] text-muted-foreground">{contact.jobTitle}</div>
+                    )}
+                    {contact.syncStatus === 'error' && (
+                      <Badge variant="destructive" className="text-xs gap-1">
+                        <AlertCircle size={10} />
+                        Sync error
+                      </Badge>
                     )}
                   </div>
                   {onPrimaryChanged && !contact.isPrimary && (

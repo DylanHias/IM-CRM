@@ -80,6 +80,12 @@ export function FollowUpItem({ followUp, onComplete, onEdit, onDelete, onPreview
       </div>
 
       {followUp.syncStatus === 'pending' && !done && <Badge variant="warning">Pending sync</Badge>}
+      {followUp.syncStatus === 'error' && (
+        <Badge variant="destructive" className="text-xs gap-1">
+          <AlertCircle size={10} />
+          Sync error
+        </Badge>
+      )}
 
       <span
         data-testid="followup-due"

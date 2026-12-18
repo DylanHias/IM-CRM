@@ -59,6 +59,16 @@ describe('useColleagues', () => {
     await waitFor(() => expect(second.result.current.colleagues).toHaveLength(1));
   });
 
+  it('still lists colleagues when their photos cannot be read', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    queryUsers.mockResolvedValue([user('u1', 'Hias, Dylan')]);
+    queryPhotos.mockRejectedValue(new Error('db'));
+    const { result } = renderHook(() => useColleagues());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.colleagues).toEqual([expect.objectContaining({ name: 'Dylan Hias', photo: null })]);
+    expect(err).toHaveBeenCalledWith(expect.stringMatching(/^\[mention\].*photos/), expect.any(Error));
+  });
+
   it('ignores a stale load that lands after invalidate', async () => {
     queryPhotos.mockResolvedValue(new Map());
     let releaseStale: (v: unknown) => void = () => {};

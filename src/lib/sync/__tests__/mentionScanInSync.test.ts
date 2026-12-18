@@ -138,6 +138,59 @@ describe('mention scan during a Dynamics pull', () => {
     expect(settings.mentions_initialized).toBeUndefined();
   });
 
+  describe('the watermark after a scan', () => {
+    const DAY = 24 * 60 * 60_000;
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+    it('stays put while the scan fails, says so, and moves on after the next good scan', async () => {
+      const before = ago(60 * 60_000);
+      settings = { last_d365_sync: before, mentions_initialized: '1' };
+      scan.mockResolvedValueOnce(null);
+      await sync();
+      expect(settings.last_d365_sync).toBe(before);
+      expect(Date.now() - Date.parse(settings.last_d365_sync_finished)).toBeLessThan(60_000);
+      expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^\[mention\].*fetch/));
+
+      await sync();
+      expect(Date.parse(settings.last_d365_sync)).toBeGreaterThan(Date.parse(before));
+    });
+
+    it('stays put when the scan could not even start', async () => {
+      const before = ago(60 * 60_000);
+      settings = { last_d365_sync: before };
+      getSetting.mockImplementation(async (key: string) => {
+        if (key === 'mentions_initialized') throw new Error('db');
+        return settings[key] ?? null;
+      });
+      await sync();
+      expect(settings.last_d365_sync).toBe(before);
+    });
+
+    it('moves when the scan cannot run at all, without counting as a first scan', async () => {
+      const before = ago(60 * 60_000);
+      settings = { last_d365_sync: before };
+      scan.mockResolvedValue('cannot-run');
+      await sync();
+      expect(Date.parse(settings.last_d365_sync)).toBeGreaterThan(Date.parse(before));
+      expect(settings.mentions_initialized).toBeUndefined();
+    });
+
+    it('moves after a failed scan when there was none yet, so the setup does not return', async () => {
+      settings = { last_d365_sync: '' };
+      scan.mockResolvedValue(null);
+      await sync();
+      expect(settings.last_d365_sync).not.toBe('');
+    });
+
+    it('is not held for more than two weeks', async () => {
+      const before = ago(15 * DAY);
+      settings = { last_d365_sync: before, mentions_initialized: '1' };
+      scan.mockResolvedValue(null);
+      await sync();
+      expect(Date.parse(settings.last_d365_sync)).toBeGreaterThan(Date.parse(before));
+    });
+  });
+
   it('an error around the scan is logged and leaves the sync successful', async () => {
     getSetting.mockImplementation(async (key: string) => {
       if (key === 'mentions_initialized') throw new Error('db');

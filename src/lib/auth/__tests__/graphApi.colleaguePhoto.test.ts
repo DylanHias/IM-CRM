@@ -29,6 +29,33 @@ describe('fetchUserPhoto', () => {
     expect(await fetchUserPhoto('a@x.com')).toBeNull();
   });
 
+  it.each([
+    ['says nothing when Graph reports a missing photo', 'ImageNotFound', 0],
+    ['logs the reason Graph gives for any other 404', 'ErrorEntityNotFound', 1],
+  ])('%s', async (_name, code, logged) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code } }), { status: 404 }));
+    expect(await fetchUserPhoto('a@x.com')).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(logged);
+    if (logged) expect(warn).toHaveBeenCalledWith(expect.stringContaining('[auth]'), code);
+  });
+
+  it.each([401, 429])('returns blocked on %s, which hits every colleague', async (status) => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, status });
+    expect(await fetchUserPhoto('a@x.com')).toBe('blocked');
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('[auth]'), status);
+  });
+
+  it('returns blocked and logs when getting the token throws', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockGetAccessToken.mockRejectedValue(new Error('network'));
+    global.fetch = vi.fn();
+    expect(await fetchUserPhoto('a@x.com')).toBe('blocked');
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('[auth]'), expect.any(Error));
+  });
+
   it('returns error and logs [auth] on 403', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 403 });
@@ -43,11 +70,11 @@ describe('fetchUserPhoto', () => {
     expect(err).toHaveBeenCalled();
   });
 
-  it('returns error (not null) when there is no token', async () => {
+  it('returns blocked (not null) when there is no token', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     mockGetAccessToken.mockResolvedValue(null);
     global.fetch = vi.fn();
-    expect(await fetchUserPhoto('a@x.com')).toBe('error');
+    expect(await fetchUserPhoto('a@x.com')).toBe('blocked');
     expect(global.fetch).not.toHaveBeenCalled();
     expect(err).toHaveBeenCalled();
   });

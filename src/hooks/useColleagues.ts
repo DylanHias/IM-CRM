@@ -10,7 +10,13 @@ let cache: Promise<MentionColleague[]> | null = null;
 const listeners = new Set<() => void>();
 
 async function loadColleagues(): Promise<MentionColleague[]> {
-  const [users, photos] = await Promise.all([queryAllCloudBeluxUsers(), queryColleaguePhotos()]);
+  const [users, photos] = await Promise.all([
+    queryAllCloudBeluxUsers(),
+    queryColleaguePhotos().catch((err: unknown): Awaited<ReturnType<typeof queryColleaguePhotos>> => {
+      console.error('[mention] failed to load colleague photos:', err);
+      return new Map();
+    }),
+  ]);
   return users
     .map((u) => ({
       id: u.id,

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, CalendarClock, Check, CheckSquare, Clock, ExternalLink, Inbox, Pencil, Plus, Search, Target, Trash2, X } from 'lucide-react';
+import { AlertCircle, Building2, CalendarClock, Check, CheckSquare, Clock, ExternalLink, Inbox, Pencil, Plus, Search, Target, Trash2, X } from 'lucide-react';
 import { ViewBar, ViewBarSeparator, ViewBarSpacer } from '@/components/ui/view-bar';
 import { FullBleed } from '@/components/ui/full-bleed';
 import { MentionText } from '@/components/mentions/MentionText';
@@ -286,6 +286,12 @@ export function ActivityPage({ mode }: { mode: ActivityMode }) {
           <div className="truncate text-xs text-muted-foreground">{sub}</div>
         </div>
         {e.kind === 'followup' && mode === 'followups' && e.syncStatus === 'pending' && !e.completed && <Badge variant="warning">Pending sync</Badge>}
+        {e.kind === 'followup' && mode === 'followups' && e.syncStatus === 'error' && (
+          <Badge variant="destructive" className="text-xs gap-1">
+            <AlertCircle size={10} />
+            Sync error
+          </Badge>
+        )}
         {right}
       </div>
     );
@@ -347,6 +353,12 @@ export function ActivityPage({ mode }: { mode: ActivityMode }) {
             <Badge variant={late ? 'destructive' : 'secondary'}>Due {fmtDate(f.dueDate)}</Badge>
             {f.completed && <Badge variant="success">Completed</Badge>}
             {!f.completed && f.syncStatus === 'pending' && <Badge variant="warning">Pending sync</Badge>}
+            {f.syncStatus === 'error' && (
+              <Badge variant="destructive" className="text-xs gap-1">
+                <AlertCircle size={10} />
+                Sync error
+              </Badge>
+            )}
           </div>
           <h2 className={cn('text-lg font-semibold tracking-[-0.015em]', f.completed && 'text-muted-foreground line-through')}>{f.title}</h2>
           <Kv

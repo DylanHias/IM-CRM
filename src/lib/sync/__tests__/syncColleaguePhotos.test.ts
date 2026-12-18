@@ -108,13 +108,22 @@ describe('syncColleaguePhotos', () => {
   describe('error budget', () => {
     const many = () => queryUsers.mockResolvedValue(['1', '2', '3', '4', '5'].map((n) => user(`u${n}`, `u${n}@x.com`)));
 
-    it('stops after 3 consecutive errors and logs one [sync] line', async () => {
+    it('stops at once when nobody can be fetched, and logs one [sync] line', async () => {
       const err = vi.spyOn(console, 'error').mockImplementation(() => {});
       many();
-      fetchPhoto.mockResolvedValue('error');
+      fetchPhoto.mockResolvedValue('blocked');
       await syncColleaguePhotos();
-      expect(fetchPhoto).toHaveBeenCalledTimes(3);
-      expect(err).toHaveBeenCalledWith(expect.stringContaining('[sync] Colleague photo sync stopped early'));
+      expect(fetchPhoto).toHaveBeenCalledTimes(1);
+      expect(err.mock.calls).toEqual([[expect.stringContaining('[sync] Colleague photo sync stopped early')]]);
+    });
+
+    it('gets past colleagues whose photo keeps failing, and logs who they are', async () => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      many();
+      fetchPhoto.mockImplementation(async (email: string) => (/^u[45]/.test(email) ? 'p' : 'error'));
+      await syncColleaguePhotos();
+      expect(upsert.mock.calls.map((c) => c[0])).toEqual(['u4', 'u5']);
+      for (const id of ['u1', 'u2', 'u3']) expect(err).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^\\[sync\\].*${id}`)));
     });
 
     it('does not stop when a success or 404 separates errors', async () => {

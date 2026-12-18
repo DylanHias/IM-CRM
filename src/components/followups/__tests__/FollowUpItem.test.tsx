@@ -71,6 +71,13 @@ describe('FollowUpItem', () => {
     expect(screen.queryByText('Pending sync')).not.toBeInTheDocument();
   });
 
+  it.each([false, true])('shows a Sync error badge when sending failed (completed: %s)', (completed) => {
+    const { rerender } = render(<FollowUpItem followUp={createFollowUp({ syncStatus: 'error', completed, dueDate: FUTURE })} />);
+    expect(screen.getByText('Sync error')).toBeInTheDocument();
+    rerender(<FollowUpItem followUp={createFollowUp({ syncStatus: 'synced', completed, dueDate: FUTURE })} />);
+    expect(screen.queryByText('Sync error')).not.toBeInTheDocument();
+  });
+
   it('opens preview on row click and edit without triggering preview', async () => {
     const user = userEvent.setup();
     const onPreview = vi.fn();

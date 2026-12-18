@@ -47,6 +47,12 @@ describe('ContactList', () => {
     expect(within(card).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
   });
 
+  it('shows a Sync error badge only on a contact that could not be sent', () => {
+    renderList([primary, { ...other, syncStatus: 'error' }]);
+    expect(within(screen.getByRole('article', { name: 'Bob Peeters' })).getByText('Sync error')).toBeInTheDocument();
+    expect(screen.getAllByText('Sync error')).toHaveLength(1);
+  });
+
   it('calls onPrimaryChanged for a non-primary contact', async () => {
     const { onPrimaryChanged } = renderList([primary, other]);
     const card = screen.getByRole('article', { name: 'Bob Peeters' });

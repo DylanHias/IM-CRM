@@ -41,6 +41,15 @@ describe('clearing the local database', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])('makes the next tag scan a first one again, also when clearing fails halfway (%s)', async (fails) => {
+    execute.mockImplementation(async (sql: string) => {
+      if (fails && sql.includes('contacts')) throw new Error('db');
+    });
+    await clearDatabase();
+    await waitFor(() => expect(load).toHaveBeenCalled());
+    expect(execute).toHaveBeenCalledWith(`DELETE FROM app_settings WHERE key = 'mentions_initialized'`);
+  });
+
   it('refreshes the bell too when it fails halfway', async () => {
     execute.mockImplementation(async (sql: string) => {
       if (sql.includes('contacts')) throw new Error('db');

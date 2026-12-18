@@ -167,21 +167,22 @@ function resolveMe(colleagues: MentionColleague[]): Me | null {
  * Notifies the signed-in user about pulled records that tag them. `silent` stores them as read, without a toast.
  * `includeLocal` also stores every match already in the local database as read, so that a later edit of an
  * old record isn't mistaken for a new tag.
- * Returns the number of new notifications, or null when any part of the scan failed. Never throws.
+ * Returns the number of new notifications, null when any part of the scan failed (worth another try), or
+ * 'cannot-run' when it is unknown who is signed in (fetching the records again won't help). Never throws.
  */
 export async function scanMentionsAfterPull(input: {
   activities: Activity[];
   opportunities: Opportunity[];
   silent: boolean;
   includeLocal: boolean;
-}): Promise<number | null> {
+}): Promise<number | null | 'cannot-run'> {
   const { activities, opportunities, silent, includeLocal } = input;
   try {
     const known = await getColleagues();
     const me = resolveMe(known);
     if (!me) {
       console.error('[mention] Scan skipped: the name of the signed-in user is unknown');
-      return null;
+      return 'cannot-run';
     }
     const colleagues = withMe(known, me);
 
@@ -223,6 +224,7 @@ export async function scanMentionsAfterPull(input: {
     for (const m of matches) {
       const record = records[m.entityType].get(m.remoteId);
       if (record) await store(m, record, silent || m.own);
+      else console.error(`[mention] Tag dropped: ${m.entityType} ${m.remoteId} is not stored locally`);
     }
 
     if (includeLocal) {
