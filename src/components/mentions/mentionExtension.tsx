@@ -79,23 +79,43 @@ export function closeSuggestion({ view }: Editor) {
   view.dispatch(view.state.tr.setMeta(suggestionKey, { exit: true }));
 }
 
-/** Turns names in the document into pills: no update event, no undo step, caret stays put. */
-export function pillifyNames(editor: Editor, colleagues: MentionColleague[]) {
+/**
+ * Turns names in the document into pills: no update event, no undo step, caret stays put.
+ * Plain text may wrap a name over a paragraph break; rich text never joins paragraphs.
+ */
+export function pillifyNames(editor: Editor, colleagues: MentionColleague[], mode: 'plain' | 'rich') {
   const { tr, doc, schema } = editor.state;
   const mention = schema.nodes[Mention.name];
-  doc.descendants((node, pos, parent) => {
-    if (!node.text || !parent?.type.contentMatch.matchType(mention)) return;
-    let from = pos;
-    for (const segment of splitMentions(node.text, colleagues)) {
-      if (segment.kind === 'text') {
-        from += segment.text.length;
-        continue;
-      }
-      const { id, name } = segment.colleague;
-      const to = from + segment.matched.length;
-      tr.replaceWith(tr.mapping.map(from), tr.mapping.map(to), mention.create({ id, label: name }, null, node.marks));
-      from = to;
+  // Every inline leaf is one character, so an offset in the joined text is a position in the document.
+  const blocks: { start: number; pos: number; length: number }[] = [];
+  let joined = '';
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return;
+    if (node.type.contentMatch.matchType(mention)) {
+      const text = node.textBetween(0, node.content.size, undefined, '\uFFFC');
+      blocks.push({ start: joined.length, pos: pos + 1, length: text.length });
+      joined += text + (mode === 'plain' ? '\n' : '\u0000');
     }
+    return false;
   });
+  const position = (offset: number, atEnd: boolean) => {
+    const block = blocks.find((b) => (atEnd ? offset > b.start : offset >= b.start) && offset <= b.start + b.length);
+    return block ? block.pos + offset - block.start : null;
+  };
+  const found: { from: number; to: number; id: string; name: string }[] = [];
+  let offset = 0;
+  for (const segment of splitMentions(joined, colleagues)) {
+    const length = segment.kind === 'text' ? segment.text.length : segment.matched.length;
+    if (segment.kind === 'mention') {
+      const from = position(offset, false);
+      const to = position(offset + length, true);
+      if (from !== null && to !== null) found.push({ from, to, id: segment.colleague.id, name: segment.colleague.name });
+    }
+    offset += length;
+  }
+  // last first, so earlier positions stay valid
+  for (const { from, to, id, name } of found.reverse()) {
+    tr.replaceWith(from, to, mention.create({ id, label: name }, null, doc.resolve(from).nodeAfter?.marks));
+  }
   if (tr.docChanged) editor.view.dispatch(tr.setMeta('preventUpdate', true).setMeta('addToHistory', false));
 }

@@ -224,12 +224,12 @@ export function MentionEditor({
     let cancelled = false;
     // Tiptap renders pills with flushSync, which React refuses inside an effect
     queueMicrotask(() => {
-      if (!cancelled && !editor.isDestroyed && !editedRef.current) pillifyNames(editor, colleagues);
+      if (!cancelled && !editor.isDestroyed && !editedRef.current) pillifyNames(editor, colleagues, mode);
     });
     return () => {
       cancelled = true;
     };
-  }, [colleagues, editor]);
+  }, [colleagues, editor, mode]);
 
   const frame = cn(FRAME[mode], className);
 

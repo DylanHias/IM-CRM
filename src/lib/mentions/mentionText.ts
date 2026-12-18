@@ -19,9 +19,13 @@ const escapeHtml = (s: string) =>
 /** Dynamics may hand names back with other whitespace or composed/decomposed accents. */
 const canonicalName = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ')
 
+// Between the words of a name: spaces, or spaces around ONE line break. No two quantifiers can
+// take the same character, so matching stays linear.
+const NAME_GAP = '(?:[^\\S\\r\\n]*(?:\\r\\n?|\\n)[^\\S\\r\\n]*|[^\\S\\r\\n]+)'
+
 const namePattern = (name: string) =>
   Array.from(new Set([name.normalize('NFC'), name.normalize('NFD')]))
-    .map((form) => form.split(/\s+/).map(escapeRegex).join('\\s+'))
+    .map((form) => form.split(/\s+/).map(escapeRegex).join(NAME_GAP))
     .join('|')
 
 const buildMentionRegex = (names: string[]) =>
@@ -57,12 +61,13 @@ export function mentionsName(text: string, fullName: string): boolean {
   return buildMentionRegex([fullName]).test(text)
 }
 
-/** Case-insensitive prefix match on first, last or full name. */
+/** Case-insensitive prefix match at the start of any word of the name, or of the whole name. */
 export function filterColleagues(colleagues: MentionColleague[], query: string): MentionColleague[] {
   const q = query.toLowerCase()
   return colleagues.filter(({ name }) => {
     const full = name.toLowerCase()
-    return full.startsWith(q) || full.slice(full.indexOf(' ') + 1).startsWith(q)
+    // at the start of any word, so "ait h" and "hamou" both find "Warda Ait Hamou"
+    return full.startsWith(q) || new RegExp(`[\\s-]${escapeRegex(q)}`).test(full)
   })
 }
 

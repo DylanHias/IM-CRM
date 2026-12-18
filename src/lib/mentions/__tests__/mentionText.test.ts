@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { formatDisplayName } from '@/lib/utils/nameUtils'
 import {
   splitMentions,
   mentionsName,
@@ -78,6 +79,21 @@ describe('names as Dynamics may hand them back', () => {
     expect(mention).toEqual({ kind: 'mention', colleague: tom, matched: '@Tom\u00a0 Stevens' })
   })
 
+  it('allows at most one line break inside a name', () => {
+    expect(matched('@Tom\n\nStevens', [tom])).toEqual([])
+    expect(matched('@Tom \r\n \r\n Stevens', [tom])).toEqual([])
+    expect(matched('@Tom \r\n Stevens', [tom])).toEqual(['t1'])
+    expect(plainTextToEditorHtml('@Tom\n\nStevens', [tom])).toBe('<p>@Tom</p><p></p><p>Stevens</p>')
+    expect(richHtmlToEditorHtml('<p>@Tom\n\nStevens</p>', [tom])).toBe('<p>@Tom\n\nStevens</p>')
+  })
+
+  it('does not backtrack catastrophically', () => {
+    const text = `@Tom${' '.repeat(50000)}x`
+    const start = Date.now()
+    expect(matched(text, [tom])).toEqual([])
+    expect(Date.now() - start).toBeLessThan(1000)
+  })
+
   it('keeps the boundary rules', () => {
     expect(matched('jan@Tom\u00a0Stevens', [tom])).toEqual([])
     expect(matched('@Tom\u00a0Stevensson', [tom])).toEqual([])
@@ -103,6 +119,39 @@ describe('names as Dynamics may hand them back', () => {
   it('leaves text without mentions byte-identical', () => {
     const html = '<p>a&nbsp;b @Tom Stevenson jan@acme.be</p>'
     expect(richHtmlToEditorHtml(html, [tom, zoe])).toBe(html)
+  })
+})
+
+describe('multi-part names', () => {
+  const warda: MentionColleague = { id: 'w1', name: formatDisplayName('Ait Hamou, Warda'), email: null, photo: null }
+  const wardaAit: MentionColleague = { id: 'w2', name: 'Warda Ait', email: null, photo: null }
+  const ids = (text: string, c: MentionColleague[]) =>
+    splitMentions(text, c).flatMap((s) => (s.kind === 'mention' ? [s.colleague.id] : []))
+  const gaps = ['Warda\u00a0Ait\u00a0Hamou', 'Warda\nAit Hamou', 'Warda Ait\r\nHamou', 'Warda \r\n Ait\nHamou']
+
+  it('formats the raw name', () => expect(warda.name).toBe('Warda Ait Hamou'))
+
+  it.each(gaps)('is recognised in plain text and rich html with gaps %j', (gap) => {
+    expect(ids(`hi @${gap}!`, [warda])).toEqual(['w1'])
+    expect(plainTextToEditorHtml(`hi @${gap}!`, [warda])).toContain('data-id="w1"')
+    expect(richHtmlToEditorHtml(`<p>hi @${gap.replace(/\u00a0/g, '&nbsp;')}!</p>`, [warda])).toContain('data-id="w1"')
+    expect(mentionsName(`hi @${gap}!`, warda.name)).toBe(true)
+  })
+
+  it('lets the longest name win and still finds the shorter one', () => {
+    expect(ids('@Warda Ait Hamou', [wardaAit, warda])).toEqual(['w1'])
+    expect(ids('@Warda Ait', [warda, wardaAit])).toEqual(['w2'])
+    expect(ids('@Warda Ait', [warda])).toEqual([])
+    expect(mentionsName('@Warda Ait', warda.name)).toBe(false)
+  })
+
+  it.each(['warda', 'ait', 'ait h', 'hamou', 'warda ait h', 'HAMOU', 'a'])('filters on %j', (q) => {
+    expect(filterColleagues([tom, warda], q)).toEqual([warda])
+  })
+
+  it('does not match inside a word', () => {
+    expect(filterColleagues([tom, warda], 'amou')).toEqual([])
+    expect(filterColleagues([{ ...tom, name: 'Anne-Marie Dupont' }], 'marie')).toHaveLength(1)
   })
 })
 

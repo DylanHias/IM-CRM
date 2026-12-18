@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterAll, afterEach } from 'vitest';
+import { formatDisplayName } from '@/lib/utils/nameUtils';
 import { richHtmlToEditorHtml, splitMentions, type MentionColleague } from '@/lib/mentions/mentionText';
 
 describe('d365Adapter', () => {
@@ -111,11 +112,11 @@ describe('mentions through Dynamics', () => {
   const cases = [
     {
       name: 'call',
-      value: rich,
-      isRich: true,
+      value: plain,
+      isRich: false,
       field: 'description',
       send: (a: ID365AdapterLike) =>
-        a.pushActivity('t', createActivityFor('call', rich), 'user-1'),
+        a.pushActivity('t', createActivityFor('call', plain), 'user-1'),
       receive: async (a: ID365AdapterLike, value: string) =>
         (await pull(
           (ad) => ad.fetchPhoneCalls('t', new Set([customerId])),
@@ -179,6 +180,20 @@ describe('mentions through Dynamics', () => {
       createdAt: 'x', updatedAt: 'x',
     };
   }
+
+  it('tags a multi-part name after a sync', async () => {
+    const warda: MentionColleague = { id: 'w1', name: formatDisplayName('Ait Hamou, Warda'), email: null, photo: null };
+    const value = '<p>hi @Warda Ait Hamou!</p>';
+    const sent = await push((a) => a.pushActivity('t', createActivityFor('meeting', value), 'user-1'));
+    expect(sent.description).toBe(value);
+    for (const back of [value, value.replace(/ /g, '&nbsp;'), value.replace('Warda Ait', 'Warda\r\nAit')]) {
+      const pulled = await pull(
+        (ad) => ad.fetchAppointments('t', new Set([customerId])),
+        { activityid: 'a1', subject: 's', description: back, _im360_account_value: customerId, statecode: 1, createdon: 'x', modifiedon: 'x' },
+      );
+      expect(richHtmlToEditorHtml(pulled.description as string, [warda])).toContain('data-id="w1"');
+    }
+  });
 
   describe.each(cases)('$name', ({ value, isRich, field, send, receive }) => {
     // an html entity only exists in html fields

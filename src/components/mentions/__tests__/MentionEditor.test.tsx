@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Editor } from '@tiptap/react';
 import type { MentionColleague } from '@/lib/mentions/mentionText';
 
@@ -186,9 +186,9 @@ describe('MentionEditor late colleagues', () => {
     const onChange = vi.fn();
     const ui = () => <MentionEditor mode="plain" value={value} onChange={onChange} />;
     const { rerender } = render(ui());
-    const arrive = () =>
+    const arrive = (list = [ann, tom, tomas]) =>
       act(async () => {
-        setColleagues([ann, tom, tomas]);
+        setColleagues(list);
         rerender(ui());
       });
     return { onChange, arrive };
@@ -222,6 +222,72 @@ describe('MentionEditor late colleagues', () => {
     expect(onChange).not.toHaveBeenCalled();
     await typeAtEnd('!');
     expect(onChange).toHaveBeenLastCalledWith('hi @Tom Stevens and more!');
+  });
+
+  describe('a name wrapped over a line', () => {
+    const plainText = () => editor().getText({ blockSeparator: '\n' });
+
+    it.each([['\n'], ['\r\n'], ['  \r\n  ']])('becomes one pill when colleagues arrive (%j)', async (wrap) => {
+      const { onChange, arrive } = setup(`x @Tom${wrap}Stevens y\nz`);
+      await arrive();
+      expect(pillCount()).toBe(1);
+      expect(plainText()).toBe('x @Tom Stevens y\nz');
+      expect(onChange).not.toHaveBeenCalled();
+      expect(editor().can().undo()).toBe(false);
+      await typeAtEnd('!');
+      expect(onChange).toHaveBeenLastCalledWith('x @Tom Stevens y\nz!');
+    });
+
+    it('keeps the caret right after the name', async () => {
+      const { onChange, arrive } = setup('x @Tom\nStevens y');
+      act(() => {
+        editor().commands.setTextSelection(editor().state.doc.content.size - 1 - ' y'.length);
+      });
+      await arrive();
+      const { $from } = editor().state.selection;
+      expect($from.nodeBefore?.type.name).toBe('mention');
+      expect($from.nodeAfter?.text).toBe(' y');
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('finds two mentions when one of them is wrapped', async () => {
+      const { arrive } = setup('@Ann Peeters and @Tom\nStevens.\nend');
+      await arrive();
+      expect(pillCount()).toBe(2);
+      expect(plainText()).toBe('@Ann Peeters and @Tom Stevens.\nend');
+    });
+
+    it('does not join a name over a blank line, with colleagues up front or arriving late', async () => {
+      const value = 'a @Tom\n\nStevens b';
+      const { arrive } = setup(value);
+      await arrive();
+      expect(pillCount()).toBe(0);
+      expect(plainText()).toBe(value);
+      cleanup();
+      setColleagues([ann, tom, tomas]);
+      render(<MentionEditor mode="plain" value={value} onChange={vi.fn()} />);
+      await act(async () => {});
+      expect(pillCount()).toBe(0);
+      expect(plainText()).toBe(value);
+    });
+
+    it.each(['Warda\nAit Hamou', 'Warda Ait\r\nHamou', 'Warda\nAit\nHamou'])(
+      'tags a multi-part name wrapped as %j',
+      async (name) => {
+        const { onChange, arrive } = setup(`hi @${name} ok`);
+        await arrive([{ ...tom, id: 'w1', name: 'Warda Ait Hamou' }, { ...tom, id: 'w2', name: 'Warda Ait' }]);
+        expect(pillCount()).toBe(1);
+        expect(plainText()).toBe('hi @Warda Ait Hamou ok');
+        expect(onChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it('is left alone once the user has edited', async () => {
+      const { arrive } = setup('x @Tom\nStevens');
+      await typeAtEnd('!');
+      await arrive();
+      expect(pillCount()).toBe(0);
+    });
   });
 
   it('leaves text alone once the user has edited', async () => {
@@ -366,6 +432,16 @@ describe('MentionEditor menu', () => {
     setup();
     await type(`${prefix}@to`);
     expect(menu()).toBeNull();
+  });
+
+  it('finds a multi-part name by its last word and inserts one pill', async () => {
+    setColleagues([ann, tom, person('w1', 'Warda Ait Hamou')]);
+    const onChange = setup();
+    await type('@hamou');
+    expect(optionNames()).toEqual(['WAWarda Ait Hamou']);
+    await press('Enter');
+    expect(pillCount()).toBe(1);
+    expect(onChange).toHaveBeenLastCalledWith('@Warda Ait Hamou ');
   });
 
   it('Escape closes without inserting and stays closed for that mention', async () => {
