@@ -44,7 +44,7 @@ Sync history is automatically cleaned up on app start. Choose how long to keep e
 
 Open the **Sync** page from your account menu (click your name at the bottom of the sidebar), or click the **pending** label in the title bar. At the top right:
 
-- **Run full sync** — pulls everything from Dynamics 365 and Power BI and sends your changes. It shows a spinner while it runs.
+- **Run full sync** — pulls everything from Dynamics 365 (and Power BI, if it is turned on) and sends your changes. It shows a spinner while it runs.
 - **Push pending** — only sends the changes that are waiting, without pulling anything. It's greyed out when nothing is waiting.
 
 Both buttons are disabled while you're offline, and a notice at the top says so.

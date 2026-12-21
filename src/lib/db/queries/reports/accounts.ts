@@ -61,7 +61,7 @@ export async function queryAccountsRanked(s: ReportScope, limit: number, offset:
        LEFT JOIN ${ARR_BY_CUSTOMER} r ON r.customer_id = c.id
        LEFT JOIN ${lastContactSql(bind(new Date().toISOString()))} lc ON lc.customer_id = c.id
        WHERE ${scope.sql}
-       ORDER BY ${byName ? '' : 'r.arr IS NULL, r.arr DESC, '}c.name ASC
+       ORDER BY ${byName ? '' : 'r.arr IS NULL, r.arr DESC, '}c.name COLLATE NOCASE ASC
        LIMIT ${bind(limit)} OFFSET ${bind(offset)}`;
     return await db.select<RankedAccount[]>(sql, params);
   } catch (err) {

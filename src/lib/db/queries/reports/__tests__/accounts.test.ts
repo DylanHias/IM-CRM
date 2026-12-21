@@ -250,3 +250,8 @@ it('ranks by name instead of ARR when asked, so the order never hints at hidden 
   expect(await names(false)).toEqual(['c', 'b', 'a']);
   expect(await names(true)).toEqual(['a', 'b', 'c']);
 });
+
+it('sorts by name regardless of upper or lower case', async () => {
+  for (const id of ['b', 'C', 'a']) addCustomer(id, 'u1', 'BE');
+  expect((await queryAccountsRanked(mine, 10, 0, true)).map((r) => r.name)).toEqual(['Customer a', 'Customer b', 'Customer C']);
+});

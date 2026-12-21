@@ -19,6 +19,7 @@ interface ProbeResult {
 }
 
 async function probe(token: string, path: string): Promise<ProbeResult> {
+  if (!useSettingsStore.getState().syncScopePowerBi) return { endpoint: path, status: 'disabled', body: 'Power BI is turned off in Settings › Sync.' };
   try {
     const res = await fetch(`${POWERBI_BASE}${path}`, {
       headers: { Authorization: `Bearer ${token}` },

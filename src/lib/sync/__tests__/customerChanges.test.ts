@@ -15,7 +15,10 @@ const { DatabaseSync } = process.getBuiltinModule('node:sqlite' as 'node:fs') as
 const sqlite = new DatabaseSync(':memory:');
 const numbered = (sql: string) => sql.replace(/\$(\d+)/g, '?$1');
 const dynamics: { customers: Customer[]; duringFetch: (() => void) | null } = { customers: [], duringFetch: null };
-const powerBi = { arr: [{ bcn: 'B1', arr: 5, currency: 'EUR' }] };
+const powerBi: { arr: { bcn: string; arr: number; currency: string }[]; duringFetch: (() => void) | null } = {
+  arr: [{ bcn: 'B1', arr: 5, currency: 'EUR' }],
+  duringFetch: null,
+};
 
 vi.mock('@tauri-apps/plugin-sql', () => ({
   default: {
@@ -28,7 +31,10 @@ vi.mock('@tauri-apps/plugin-sql', () => ({
     }),
   },
 }));
-vi.mock('@/lib/integrations/powerbi/arrAdapter', () => ({ fetchArrByBcn: async () => powerBi.arr }));
+vi.mock('@/lib/integrations/powerbi/arrAdapter', () => ({ fetchArrByBcn: async () => {
+  powerBi.duringFetch?.();
+  return powerBi.arr;
+} }));
 vi.mock('@/lib/integrations/powerbi/revenueInsightsService', () => ({ refreshInsightsFromPowerBi: async () => {} }));
 vi.mock('@/lib/integrations/powerbi/customerRevenueDetailService', () => ({ refreshArrMovementFromPowerBi: async () => {} }));
 vi.mock('@/lib/utils/offlineUtils', () => ({ isTauriApp: () => true, isOnline: () => true }));
@@ -64,6 +70,7 @@ import { initDb } from '@/lib/db/client';
 import { updateCustomerCloudOwners, updateCustomerLastActivity, updateCustomerVendorIds } from '@/lib/db/queries/customers';
 import { runFullSync, syncPowerBiArr } from '@/lib/sync/syncService';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useSyncStore } from '@/store/syncStore';
 
 const iso = (time: string) => `2026-12-18T${time}:00.000Z`;
 const clock = (time: string) => vi.setSystemTime(new Date(iso(time)));
@@ -88,6 +95,7 @@ beforeEach(async () => {
     UPDATE app_settings SET value = '${iso('09:30')}' WHERE key = 'last_d365_sync'`);
   dynamics.duringFetch = null;
   powerBi.arr = [{ bcn: 'B1', arr: 5, currency: 'EUR' }];
+  powerBi.duringFetch = null;
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -177,4 +185,23 @@ it('never touches Power BI while it is switched off, even when a sync asks for i
   }
   expect(stored().arr).toBe(1);
   expect(sqlite.prepare(`SELECT * FROM sync_records WHERE sync_type = 'powerbi_arr'`).all()).toEqual([]);
+});
+
+it('stops quietly when Power BI is switched off while it is being read', async () => {
+  onServer('Acme', '09:50');
+  await sync('10:02');
+  sqlite.exec(`UPDATE customers SET arr = 1; DELETE FROM sync_records`);
+  useSyncStore.setState({ syncErrors: [] });
+  powerBi.duringFetch = () => {
+    useSettingsStore.setState({ syncScopePowerBi: false });
+    throw new Error('Power BI is turned off in Settings › Sync.');
+  };
+  try {
+    await syncPowerBiArr();
+  } finally {
+    useSettingsStore.setState({ syncScopePowerBi: true });
+  }
+  expect(useSyncStore.getState().syncErrors).toEqual([]);
+  expect(sqlite.prepare(`SELECT status FROM sync_records WHERE sync_type = 'powerbi_arr'`).all()).toEqual([{ status: 'success' }]);
+  expect(stored().arr).toBe(1);
 });

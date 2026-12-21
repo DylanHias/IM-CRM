@@ -424,6 +424,7 @@ export async function syncPowerBiArr(): Promise<void> {
     store.setPowerBiAccessDenied(false);
     await updateSyncRecord(recordId, 'success', entries.length, 0, null);
 
+    if (!useSettingsStore.getState().syncScopePowerBi) return;
     // Also refresh the insights + ARR movement snapshots so they show up in sync history too.
     await Promise.all([
       import('@/lib/integrations/powerbi/revenueInsightsService')
@@ -434,6 +435,16 @@ export async function syncPowerBiArr(): Promise<void> {
         .catch((err) => console.error('[sync] PowerBI ARR movement snapshot failed:', err instanceof Error ? err.message : err)),
     ]);
   } catch (err) {
+    if (!useSettingsStore.getState().syncScopePowerBi) {
+      // Switched off mid-run: a choice the user made, not a failure.
+      console.info('[sync] PowerBI ARR stopped: Power BI was switched off during the sync');
+      try {
+        await updateSyncRecord(recordId, 'success', updated, 0, null);
+      } catch (recordErr) {
+        console.error('[sync] Failed to close sync record after Power BI was switched off:', recordErr instanceof Error ? recordErr.message : recordErr);
+      }
+      return;
+    }
     if (err instanceof PowerBiAccessError) {
       console.warn(`[sync] PowerBI ARR skipped: ${err.message}`);
       store.setPowerBiAccessDenied(true);
