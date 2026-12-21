@@ -188,7 +188,8 @@ const SYNC_DEFAULTS = {
   syncPendingIntervalMinutes: 15,
   powerBiRefreshIntervalMinutes: 120,
   syncScopeD365: true,
-  syncScopePowerBi: true,
+  // New installs start without Power BI; hydrateFromDb keeps it on for people who used an earlier version.
+  syncScopePowerBi: false,
   syncScopePushPending: true,
   syncHistoryRetentionDays: 90,
 };
@@ -288,6 +289,11 @@ export const useSettingsStore = create<SettingsState>()(
             patch.sidebarHiddenTabs = (patch.sidebarHiddenTabs as SidebarTab[]).filter((t) =>
               (DEFAULT_SIDEBAR_ORDER as string[]).includes(t)
             );
+          }
+          if (patch.syncScopePowerBi === undefined) {
+            const { getAppSetting } = await import('@/lib/db/queries/sync');
+            patch.syncScopePowerBi = (await getAppSetting('last_d365_sync')) !== null;
+            await persistToDb('syncScopePowerBi', patch.syncScopePowerBi);
           }
           if (Object.keys(patch).length > 0) {
             set(patch as Partial<SettingsState>);

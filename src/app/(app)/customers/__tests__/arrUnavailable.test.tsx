@@ -15,6 +15,7 @@ import { createCustomer } from '@/__tests__/mocks/factories';
 afterEach(() => useSettingsStore.setState({ syncScopePowerBi: true }));
 
 it('shows ARR in the customer header as unavailable while Power BI is off', () => {
+  useSettingsStore.setState({ syncScopePowerBi: true });
   useCustomerStore.setState({ customers: [createCustomer({ id: 'c1', name: 'Acme', arr: 50000 })] });
   render(<CustomerDetailClient customerId="c1" />);
   const arr = () => screen.getByText('ARR').parentElement;

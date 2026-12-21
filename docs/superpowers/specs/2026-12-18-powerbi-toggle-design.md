@@ -6,7 +6,7 @@ Status: approved 2026-12-18
 Let each user choose whether the app uses Power BI. Off means no Power BI API calls, and every place that shows Power BI data says it is unavailable.
 
 ## Goals
-- One switch: the existing `syncScopePowerBi` setting, relabelled "Power BI integration". Default stays on.
+- One switch: the existing `syncScopePowerBi` setting, relabelled "Power BI integration". Off for new installs; on for anyone who already synced with an earlier version (decided once at startup and saved). Added 2026-12-21 at the user's request.
 - Off blocks every call: scheduled sync, full sync, launch refresh, manual refresh, admin tools.
 - Off shows "Unavailable" instead of cached numbers; on restores them at once from the local database.
 
@@ -19,6 +19,7 @@ Let each user choose whether the app uses Power BI. Off means no Power BI API ca
 - UI reads Power BI data from the local database only.
 - A missing figure must never read as zero.
 - Users who already have the switch off will see "Unavailable" after updating.
+- "Reset to defaults" in Sync settings turns Power BI off.
 
 ## Approaches
 1. **Make the existing switch a real off switch (picked).** One source of truth, no migration.

@@ -96,6 +96,7 @@ beforeEach(async () => {
   dynamics.duringFetch = null;
   powerBi.arr = [{ bcn: 'B1', arr: 5, currency: 'EUR' }];
   powerBi.duringFetch = null;
+  useSettingsStore.setState({ syncScopePowerBi: true });
 });
 afterEach(() => {
   vi.restoreAllMocks();

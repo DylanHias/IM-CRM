@@ -14,6 +14,7 @@ afterEach(() => useSettingsStore.setState({ syncScopePowerBi: true }));
 
 describe('SyncSettings', () => {
   it('turns the Power BI integration off and disables its interval', () => {
+    useSettingsStore.setState({ syncScopePowerBi: true });
     render(<SyncSettings />);
     expect(control('Power BI refresh interval', 'spinbutton')).toBeEnabled();
 
